@@ -65,7 +65,9 @@ fw AS (
             f.DISTRIBUIDORA_SIGLA,
             CASE WHEN u.UC IS NOT NULL THEN c.DISTRIBUIDORA_SIGLA END
         ) AS DISTRIBUIDORA_SIGLA
-    FROM RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS f
+    -- [30/11/2026] Trocado de RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS para a V_ do novo pipe
+    -- em RETAIL_PROD. Validado no mesmo dia: 153 linhas nos dois lados, EXCEPT = 0.
+    FROM RETAIL_PROD.BACKOFFICE.V_FATTUREWEB_USINAS f
     LEFT JOIN ucs_nossas u
            ON u.UC = TRIM(f.NUMERO_DA_INSTALACAO)
     LEFT JOIN cnpj_para_consorcio c

@@ -17,11 +17,10 @@
 --   '2026-07-21T00:00:00Z').
 --
 -- [migração 09/09/2026] Trocado de RETAIL_DEV.BACKOFFICE.AP_ORACLE_VIEW (legado) para
--- RETAIL_DEV.BACKOFFICE.V_AP_ORACLE_NOVO_PIPE. Só este arquivo migrou — é o caminho
--- PRINCIPAL do monitor (stg_pagamentos.sql/stg_pagamentos_installment.sql continuam
--- lendo o legado e servem de fallback quando esta query falha; são compartilhados com a
--- lambda monitoramento_cusd em PROD e com main_pagamento_usinas.py, fora do escopo desta
--- migração).
+-- V_AP_ORACLE_NOVO_PIPE. Este arquivo é o caminho PRINCIPAL do monitor;
+-- stg_pagamentos.sql/stg_pagamentos_installment.sql servem de fallback quando esta query
+-- falha. [30/11/2026] Esses dois também já leem a RETAIL_PROD.BACKOFFICE.V_AP_ORACLE_NOVO_PIPE
+-- (ver o header de cada um); o legado não é mais lido por nenhum dos três.
 --
 -- Duas diferenças de contrato exigiram ajuste (validado por amostragem em 09/09/2026,
 -- ~1.140 notas de usina comparadas entre as duas views, divergência residual <3,5%):
@@ -61,8 +60,10 @@ WITH NOTAS_USINAS AS (
     -- CLIENTE_APELIDO nulo (caso das Rio Quente): entrava no monitor pela UC, mas ficava fora
     -- deste universo, e o pagamento dela nunca era buscado. Caso real: GO-RIQ-02, NFF
     -- 207533537, paga em 09/10/2026 no Oracle e exibida como não paga.
+    -- [30/11/2026] FW trocado de RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS para a V_ do novo
+    -- pipe em RETAIL_PROD (mesmo universo: 2.286 notas nos dois lados, EXCEPT = 0).
     SELECT NOTA_FISCAL
-    FROM RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS
+    FROM RETAIL_PROD.BACKOFFICE.V_FATTUREWEB_USINAS
     WHERE TRIM(NUMERO_DA_INSTALACAO) IN (
         SELECT DISTINCT TRIM(INSTALACAO)
         FROM RETAIL_PROD.BACKOFFICE.MAPA_USINAS

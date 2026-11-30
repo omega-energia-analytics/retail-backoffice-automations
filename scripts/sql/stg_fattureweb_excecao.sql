@@ -43,5 +43,9 @@ SELECT
         THEN 'ALTA TENSAO'
         ELSE 'CONVENCIONAL'
     END AS TIPO_FATURA
-FROM RETAIL_DEV.BACKOFFICE.FATTUREWEB_FATURAMENTO
+-- [30/11/2026] Trocado de RETAIL_DEV.BACKOFFICE.FATTUREWEB_FATURAMENTO para
+-- RETAIL_PROD.BACKOFFICE.V_FATTUREWEB_FATURAMENTO (novo pipe). Validado no mesmo dia: 21.239
+-- linhas nos dois lados, EXCEPT nos dois sentidos = 0. A view nova tem 4 colunas a mais
+-- (tarifa social TUSD) que esta query não usa. Voltar atrás = trocar o nome abaixo.
+FROM RETAIL_PROD.BACKOFFICE.V_FATTUREWEB_FATURAMENTO
 where tipo_fatura <> 'CONVENCIONAL';

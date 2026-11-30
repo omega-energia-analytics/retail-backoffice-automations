@@ -15,7 +15,10 @@ SELECT
     TOTAL_DA_FATURA,
     NOTA_FISCAL,
     DISTRIBUIDORA_CNPJ
-FROM RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS
+-- [30/11/2026] Trocado de RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS para
+-- RETAIL_PROD.BACKOFFICE.V_FATTUREWEB_USINAS (novo pipe). Validado no mesmo dia: 2.286
+-- linhas nos dois lados, EXCEPT nos dois sentidos = 0. Voltar atrás = trocar o nome abaixo.
+FROM RETAIL_PROD.BACKOFFICE.V_FATTUREWEB_USINAS
 -- O filtro de apelido sozinho perde usina nova: CLIENTE_APELIDO é enriquecido por
 -- JOIN contra um snapshot congelado em 30/12/2025, então quem nasceu depois e não
 -- tem NUMERO_ANTIGO (caso das Rio Quente, UC já no padrão ANEEL) chega com apelido

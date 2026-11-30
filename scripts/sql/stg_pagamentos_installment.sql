@@ -12,10 +12,17 @@
 -- Filtros: só interessa a evidência POSITIVA de pagamento, e nota 'Cancelada' não conta —
 -- pode carregar parcela 'Totalmente paga' de um lançamento anterior (nota relançada), como
 -- aconteceu com a NFF 194412037 da GO-MNU-01.
+--
+-- [30/11/2026] Trocado de RETAIL_DEV.BACKOFFICE.AP_ORACLE_VIEW (flow do Prefect 2 apagado em
+-- 26/11/2026) para RETAIL_PROD.BACKOFFICE.V_AP_ORACLE_NOVO_PIPE. Mesmo mapeamento do
+-- stg_pagamentos_usinas.sql: STATUS_PAGAMENTO_INSTALLMENT (texto) nao existe na view nova, o
+-- equivalente e STATUS_PAGAMENTO_INSTALLMENT_COD ('Y' == 'Totalmente paga'); e
+-- UPDATED_AT_INSTALLMENT nao existe, o mais proximo e UPDATED_AT_PAYMENTS (~5% de divergencia
+-- medida em 09/09/2026). O alias 'Totalmente paga' mantem o contrato com o monitor.py.
 select
     INVOICENUMBER                AS NOTA_FISCAL,
-    STATUS_PAGAMENTO_INSTALLMENT AS STATUS_INSTALLMENT,
-    UPDATED_AT_INSTALLMENT       AS DATA_STATUS_INSTALLMENT
-FROM RETAIL_DEV.BACKOFFICE.AP_ORACLE_VIEW
-WHERE STATUS_PAGAMENTO_INSTALLMENT = 'Totalmente paga'
+    'Totalmente paga'            AS STATUS_INSTALLMENT,
+    UPDATED_AT_PAYMENTS          AS DATA_STATUS_INSTALLMENT
+FROM RETAIL_PROD.BACKOFFICE.V_AP_ORACLE_NOVO_PIPE
+WHERE STATUS_PAGAMENTO_INSTALLMENT_COD = 'Y'
   AND COALESCE(STATUS_INVOICE, '') <> 'Cancelada'

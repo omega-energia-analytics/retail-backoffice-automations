@@ -576,3 +576,102 @@ def test_busca_por_acronimo_nao_vira_busca_por_digito(db_isolado):
               "2026-10-22T08:00:00")
     r = db.buscar_historico('SP-DES-01', incluir_carga_inicial=True)
     assert {h['acronimo'] for h in r} == {'SP-DES-01'}
+
+
+# ---------------------------------------------------------------------------
+# "O que mudou desde a última abertura" (Dashboard): visita + mudancas_desde
+# ---------------------------------------------------------------------------
+T0 = "2026-10-14T08:00:00"   # 1ª gravação do banco: a carga inicial
+T1 = "2026-10-15T09:00:00"   # "última abertura" (a visita guarda este instante)
+T2 = "2026-10-16T10:00:00"   # carga desta sessão
+
+
+def test_visita_nao_existe_antes_da_primeira_gravacao(db_isolado):
+    assert db.ler_visita() is None
+
+
+def test_visita_grava_e_le_de_volta_e_sobrescreve(db_isolado):
+    db.gravar_visita(T1, ['A|2026-10|N1', 'B|2026-10|N2', 'A|2026-10|N1'])
+    v = db.ler_visita()
+    assert v['ultima_em'] == T1
+    assert v['vencidas'] == {'A|2026-10|N1', 'B|2026-10|N2'}   # conjunto: sem repetição
+    db.gravar_visita(T2, [])
+    assert db.ler_visita() == {'ultima_em': T2, 'vencidas': set()}
+
+
+def test_mudancas_desde_conta_chegou_pago_e_valor(db_isolado):
+    # T0 (carga inicial): três faturas ainda sem nota
+    registrar([linha(ACRONIMO='A', Projeto='A', Status='Atrasada', Pago=False),
+               linha(ACRONIMO='B', Projeto='B', Status='Atrasada', Pago=False),
+               linha(ACRONIMO='C', Projeto='C', Status='Chegou', Pago=False,
+                     NFF='9', **{'Total Fatura': '100,00'})], T0)
+    registrar([linha(ACRONIMO='C', Projeto='C', Status='Chegou', Pago=False,
+                     NFF='9', **{'Total Fatura': '100,00'})], T1)   # nada mudou em T1
+    # T2: A chegou (ganhou nota), C foi paga e teve o valor corrigido
+    registrar([linha(ACRONIMO='A', Projeto='A', Status='Chegou', Pago=False, NFF='1'),
+               linha(ACRONIMO='C', Projeto='C', Status='Chegou', Pago=True,
+                     NFF='9', **{'Total Fatura': '120,00'})], T2)
+    assert db.mudancas_desde(T1) == {'chegaram': 1, 'pagas': 1, 'valor_mudou': 1}
+
+
+def test_mudancas_desde_so_olha_o_que_veio_depois(db_isolado):
+    registrar([linha(Status='Atrasada')], T0)
+    registrar([linha(Status='Chegou', NFF='9')], T1)
+    # a chegada foi observada em T1: quem abriu em T1 já a viu, quem abriu em T0 não
+    assert db.mudancas_desde(T1)['chegaram'] == 0
+    assert db.mudancas_desde(T0)['chegaram'] == 1
+
+
+def test_mudancas_desde_nao_conta_a_carga_inicial(db_isolado):
+    # tudo da carga inicial já chega "chegado e pago": isso é retrato, não mudança
+    registrar([linha(Status='Chegou', Pago=True, NFF='9', **{'Total Fatura': '100,00'})], T0)
+    assert db.mudancas_desde("2000-01-01T00:00:00") == {'chegaram': 0, 'pagas': 0, 'valor_mudou': 0}
+
+
+def test_mudancas_desde_chegou_para_chegou_atrasada_nao_e_chegada(db_isolado):
+    registrar([linha(Status='Chegou', NFF='9')], T0)
+    registrar([linha(Status='Chegou atrasada', NFF='9')], T2)
+    assert db.mudancas_desde(T1)['chegaram'] == 0
+
+
+def test_mudancas_desde_primeira_aparicao_do_valor_nao_e_alteracao(db_isolado):
+    registrar([linha(Status='Chegou', NFF='9')], T0)
+    registrar([linha(Status='Chegou', NFF='9', **{'Total Fatura': '100,00'})], T2)  # valor apareceu
+    assert db.mudancas_desde(T1)['valor_mudou'] == 0
+    registrar([linha(Status='Chegou', NFF='9', **{'Total Fatura': '150,00'})], "2026-10-17T09:00:00")
+    assert db.mudancas_desde(T1)['valor_mudou'] == 1
+
+
+def test_mudancas_desde_conta_fatura_nao_linha(db_isolado):
+    # a mesma fatura muda de valor duas vezes: um acontecimento, não dois
+    registrar([linha(Status='Chegou', NFF='9', **{'Total Fatura': '100,00'})], T0)
+    registrar([linha(Status='Chegou', NFF='9', **{'Total Fatura': '110,00'})], T1)
+    registrar([linha(Status='Chegou', NFF='9', **{'Total Fatura': '120,00'})], T2)
+    assert db.mudancas_desde(T0)['valor_mudou'] == 1
+
+
+def _venc(acr, mes='2026-10', nff='N', situacao='Vencida'):
+    return {'ACRONIMO': acr, 'Mês Painel': mes, 'NFF': nff, 'Situação Prazo': situacao}
+
+
+def test_chave_vencida_separa_mes_e_nota():
+    assert db.chave_vencida(_venc('A')) != db.chave_vencida(_venc('A', mes='2026-11'))
+    assert db.chave_vencida(_venc('A')) != db.chave_vencida(_venc('A', nff='M'))
+    assert db.chave_vencida({'ACRONIMO': 'A'}) == 'A||'   # linha incompleta não quebra
+
+
+def test_novas_vencidas_ignora_as_ja_vistas_e_as_que_so_vencem_logo():
+    antes = {db.chave_vencida(_venc('A'))}
+    atuais = [_venc('A'),                              # já estava vencida: não é novidade
+              _venc('B'),                              # ficou vencida
+              _venc('C', situacao='Em dia')]           # vence logo, mas ainda não venceu
+    assert [l['ACRONIMO'] for l in db.novas_vencidas(atuais, antes)] == ['B']
+    assert db.novas_vencidas([], antes) == []
+
+
+def test_buscar_historico_desde_corta_pelo_instante(db_isolado):
+    registrar([linha(Status='Atrasada')], T0)
+    registrar([linha(Status='Chegou', NFF='9')], T2)
+    r = db.buscar_historico(incluir_carga_inicial=True, desde=T1)
+    assert {h['observado_em'] for h in r} == {T2}
+    assert len(db.buscar_historico(incluir_carga_inicial=True)) > len(r)

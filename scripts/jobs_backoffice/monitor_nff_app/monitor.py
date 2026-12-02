@@ -1249,6 +1249,46 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
     return records
 
 
+# Janela padrão da visão "Em aberto" (meses, contando o corrente). Fatura vencida há mais que isso
+# e sem pagamento detectado costuma ser pagamento que o Oracle não enxerga, não cobrança de verdade:
+# uma lista de trabalho cheia de histórico velho é uma lista que ninguém usa. A UI deixa ampliar.
+EM_ABERTO_MESES = 3
+
+
+def montar_em_aberto(df_merged, df_projetos, meses=EM_ABERTO_MESES, hoje=None):
+    """Faturas vencidas (ou que vencem em até `DIAS_ALERTA_PRAZO` dias) de TODOS os meses da janela.
+
+    Existe porque `montar_mes` recorta pelo mês de CHEGADA: a fatura de outubro vencida e sem
+    pagamento some da aba em novembro, justo quando é a mais urgente. Aqui a pergunta é outra —
+    "o que eu preciso pagar/cobrar agora?" — e o mês de chegada vira só uma coluna (`Mês Painel`).
+
+    Reaproveita `montar_mes` mês a mês (mesma regra de Situação Prazo, mesmas colunas), então o que
+    esta lista diz é, por construção, o que a aba do mês diz. Herda a limitação dele: é UMA linha
+    por usina/mês, e uma 2ª fatura do mesmo mês fica em `NFF Adicionais`, não aqui.
+
+    `meses` conta o corrente (3 = corrente + 2 anteriores). Ordem: vencidas antes das que ainda
+    vencem e, dentro de cada grupo, a de maior urgência primeiro (`Dias Prazo` crescente: -9 antes
+    de -1, e 0 antes de 2).
+    """
+    hoje = hoje or datetime.today()
+    meses = max(1, int(meses))
+    corte = hoje.year * 12 + (hoje.month - 1) - (meses - 1)
+    linhas = []
+    for m in listar_meses(df_merged, hoje):
+        if m['ano'] * 12 + (m['mes'] - 1) < corte:
+            continue
+        mes_painel = f"{m['ano']:04d}-{m['mes']:02d}"
+        for r in montar_mes(df_merged, df_projetos, m['ano'], m['mes'], hoje=hoje):
+            if r['Situação Prazo'] == 'Vencida' or r['Vence Logo']:
+                linhas.append({**r, 'Mês Painel': mes_painel})
+    linhas.sort(key=lambda r: (
+        0 if r['Situação Prazo'] == 'Vencida' else 1,
+        r['Dias Prazo'] if r['Dias Prazo'] is not None else 0,
+        r['ACRONIMO'],
+    ))
+    return linhas
+
+
 def consultar_faturas(ano=None, mes=None):
     """Retorna a lista de dicts (projetos + status + pagamento) pro mês pedido
     (default = corrente). Wrapper de compat: carrega a base e monta o mês numa

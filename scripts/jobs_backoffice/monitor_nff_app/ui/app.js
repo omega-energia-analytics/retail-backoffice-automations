@@ -26,7 +26,19 @@ const state = {
   historico: [],
   historicoFiltrado: [],
   // Total de linhas no log, independente do corte da consulta (ver hist-count).
-  historicoTotal: 0
+  historicoTotal: 0,
+  // Em aberto: vencidas / a vencer de TODOS os meses da janela (a aba Faturas é por mês de
+  // chegada). A janela vale também para os cards de vencidas do Dashboard.
+  emAberto: [],
+  emAbertoFiltradas: [],
+  emAbertoMeses: 3,
+  emAbertoChip: 'all',
+  // "O que mudou desde a última abertura": resposta de resumo_mudancas (faixa do Dashboard).
+  // historicoDesde recorta o Histórico a partir desse instante quando se chega por um link da
+  // faixa; histPreservarDesde diz à próxima troca de view que o recorte foi pedido (e não é resto).
+  mudancas: null,
+  historicoDesde: null,
+  histPreservarDesde: false
 };
 
 const MESES_NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -501,8 +513,10 @@ async function loadHistorico() {
   const termo = document.getElementById('filter-historico').value;
   const inicial = document.getElementById('chk-carga-inicial').checked;
   const mes = document.getElementById('filter-hist-mes').value || null;
+  const desde = state.historicoDesde || null;
+  mostrarDesdeHistorico();
   const data = await call(
-    () => api().buscar_historico(termo, histLimite(), inicial, mes));
+    () => api().buscar_historico(termo, histLimite(), inicial, mes, desde));
   if (!data) return;
   state.historico = data;
   applyHistoricoFilter();
@@ -538,9 +552,21 @@ async function mostrarOrigemHistorico() {
   } catch (e) { /* rodapé informativo não bloqueia a aba */ }
 }
 
+// Aviso de que o Histórico está recortado a partir da última abertura (link da faixa do Dashboard)
+function mostrarDesdeHistorico() {
+  const el = document.getElementById('hist-desde');
+  if (!state.historicoDesde) { el.classList.add('hidden'); return; }
+  document.getElementById('hist-desde-txt').textContent =
+    `Mostrando só o que mudou desde sua última abertura (${fmtQuando(state.historicoDesde)}).`;
+  el.classList.remove('hidden');
+}
+
 function applyHistoricoFilter() {
   const campo = document.getElementById('filter-hist-campo').value;
-  const filtered = campo ? state.historico.filter(h => h.campo === campo) : state.historico;
+  // '__valores' = Total Fatura e Valor Oracle juntos (a faixa do Dashboard conta os dois como um só)
+  const filtered = !campo ? state.historico
+    : campo === '__valores' ? state.historico.filter(h => HIST_CAMPOS_VALOR.has(h.campo))
+    : state.historico.filter(h => h.campo === campo);
   state.historicoFiltrado = filtered;
   // A consulta corta no limite escolhido; diz sempre o tamanho do log inteiro,
   // senão "500 mudanças" se lê como se o histórico todo fosse esse.
@@ -558,7 +584,7 @@ function applyHistoricoFilter() {
 
   // Tela vazia aqui é o estado NORMAL logo após a primeira carga, não falha —
   // sem esta explicação ela parece uma aba quebrada.
-  if (!filtered.length && !document.getElementById('chk-carga-inicial').checked) {
+  if (!filtered.length && !state.historicoDesde && !document.getElementById('chk-carga-inicial').checked) {
     document.getElementById('tbl-historico').innerHTML =
       '<tbody><tr><td style="padding:32px;text-align:center;color:var(--muted)">' +
       'Nenhuma mudança ainda.<br>A partir daqui, só o que mudar no painel aparece aqui.<br>' +
@@ -933,6 +959,7 @@ function reloadActiveView() {
   const active = document.querySelector('.nav-btn.active').dataset.view;
   if (active === 'dashboard') loadDashboard();
   else if (active === 'faturas') loadFaturas();
+  else if (active === 'emaberto') loadEmAberto();
 }
 
 // troca de mês em qualquer um dos seletores → sincroniza os demais e recarrega
@@ -959,6 +986,24 @@ async function loadDashboard() {
 
   // `chip` é o filtro que a lista de Faturas assume ao clicar no card. O dashboard
   // é só o placar; a lista de qualquer número mora em Faturas.
+  // Vencidas e "vence ≤2d" olham a janela inteira de "Em aberto", não só o mês do seletor: a
+  // fatura de outubro vencida não pode sumir do placar em novembro. Esses dois cards levam para
+  // a página Em aberto; se a busca da janela falhar, caem nos números do mês (comportamento antigo).
+  const ea = await fetchEmAberto();
+  const doMes = { vencidas: resumo.vencidas, vencidasValor: resumo.vencidas_valor,
+                  venceLogo: resumo.vence_logo, venceLogoValor: resumo.vence_logo_valor };
+  const nVenc = ea ? ea.filter(emAbertoPred('vencidas')) : null;
+  const nLogo = ea ? ea.filter(emAbertoPred('vence_logo')) : null;
+  const somaValor = xs => xs.reduce((s, x) => s + (x['Valor Fatura'] ?? 0), 0);
+  const cardVencidas = ea
+    ? { label: `Vencidas — últimos ${state.emAbertoMeses} meses`, value: nVenc.length, sub: brl(somaValor(nVenc)),
+        cls: 'danger', view: 'emaberto', chip: 'vencidas', dica: 'Ver na página Em aberto (todos os meses da janela)' }
+    : { label: 'Vencidas (prazo de pagar)', value: doMes.vencidas, sub: brl(doMes.vencidasValor), cls: 'danger', chip: 'vencidas' };
+  const cardVenceLogo = ea
+    ? { label: 'Vence em ≤2d', value: nLogo.length, sub: brl(somaValor(nLogo)),
+        cls: 'warn', view: 'emaberto', chip: 'vence_logo', dica: 'Ver na página Em aberto (todos os meses da janela)' }
+    : { label: 'Vence em ≤2d', value: doMes.venceLogo, sub: brl(doMes.venceLogoValor), cls: 'warn', chip: 'vence_logo' };
+
   const cards = [
     { label: 'Total projetos', value: resumo.total_projetos, cls: '', chip: 'all' },
     { label: 'Chegou', value: resumo.chegou, cls: 'ok', chip: 'chegou' },
@@ -967,19 +1012,26 @@ async function loadDashboard() {
     { label: 'Chega em ≤3d (fatura pendente)', value: resumo.proximas_vencimento, cls: 'warn', chip: 'vence3' },
     { label: 'Pagas', value: resumo.pagas, cls: 'ok', chip: 'pagas' },
     { label: 'A pagar', value: resumo.nao_pagas, cls: 'warn', chip: 'pagar' },
-    { label: 'Vencidas (prazo de pagar)', value: resumo.vencidas, sub: brl(resumo.vencidas_valor), cls: 'danger', chip: 'vencidas' },
-    { label: 'Vence em ≤2d', value: resumo.vence_logo, sub: brl(resumo.vence_logo_valor), cls: 'warn', chip: 'vence_logo' },
+    cardVencidas,
+    cardVenceLogo,
     { label: 'Zeradas', value: resumo.zeradas, cls: '', chip: 'zeradas' },
     // { label: 'NFFs no banco', value: resumo.total_nffs_db, cls: '' }
   ];
   const el = document.getElementById('cards-dashboard');
   el.innerHTML = cards.map(c =>
-    `<div class="card ${c.cls}" data-chip="${c.chip}" title="Ver estas faturas na lista">` +
+    `<div class="card ${c.cls}" data-chip="${c.chip}"${c.view ? ` data-view="${c.view}"` : ''} ` +
+    `title="${c.dica || 'Ver estas faturas na lista'}">` +
     `<div class="label">${c.label}</div><div class="value">${c.value}</div>` +
     (c.sub ? `<div class="sub">${c.sub}</div>` : '') + `</div>`
   ).join('');
   el.querySelectorAll('.card').forEach(card => {
     card.onclick = () => {
+      // card de janela (vencidas / vence ≤2d) abre a página Em aberto, não a lista do mês
+      if (card.dataset.view === 'emaberto') {
+        state.emAbertoChip = card.dataset.chip;
+        switchView('emaberto');
+        return;
+      }
       state.quickFilter = card.dataset.chip;
       // zera os selects pra não cruzar com o filtro do card e devolver menos linhas
       // do que o número clicado
@@ -991,7 +1043,83 @@ async function loadDashboard() {
     };
   });
 
+  renderMudancas();
   fetchLastUpdate();
+}
+
+// --- faixa "o que mudou desde a última abertura" (Dashboard) ---
+// 'dd/mm hh:mm' a partir de um ISO local
+function fmtQuando(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function renderMudancas() {
+  const el = document.getElementById('mudancas-banner');
+  let d = null;
+  try {
+    const r = await api().resumo_mudancas();
+    if (r && r.ok) d = r.data;
+  } catch (e) { /* aviso informativo: não bloqueia o Dashboard */ }
+  state.mudancas = d;
+  if (!d) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden', 'quieta');
+
+  if (!d.desde) {  // primeira abertura com o recurso: ainda não há com o que comparar
+    el.classList.add('quieta');
+    el.textContent = 'A partir da próxima abertura, aqui aparece o que mudou desde a última vez que você abriu o app.';
+    return;
+  }
+  const quando = fmtQuando(d.desde);
+  const plural = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
+  const itens = [];
+  if (d.chegaram) itens.push(`<a data-mud="status">${plural(d.chegaram, 'fatura chegou', 'faturas chegaram')}</a>`);
+  if (d.pagas) itens.push(`<a data-mud="pago">${plural(d.pagas, 'fatura paga', 'faturas pagas')}</a>`);
+  const venc = d.novas_vencidas || [];
+  if (venc.length) {
+    const acr = [...new Set(venc.map(v => v.ACRONIMO))];
+    const lista = acr.slice(0, 4).join(', ') + (acr.length > 4 ? ` +${acr.length - 4}` : '');
+    itens.push(`<a data-mud="vencidas">${plural(venc.length, 'ficou vencida', 'ficaram vencidas')}</a> (${lista})`);
+  }
+  if (d.valor_mudou) itens.push(`<a data-mud="valor">${plural(d.valor_mudou, 'valor alterado', 'valores alterados')}</a>`);
+
+  if (!itens.length) {
+    el.classList.add('quieta');
+    el.textContent = `Nada mudou desde sua última abertura (${quando}).`;
+    return;
+  }
+  el.innerHTML = `<strong>Desde sua última abertura (${quando}):</strong> ` + itens.join('<span class="sep">·</span>');
+}
+
+// "Copiar resumo do dia": o texto é montado no backend (resumo.texto_resumo) com o mês do seletor e a
+// janela de Em aberto da tela, e vai para o clipboard — a pessoa cola no Teams.
+async function copiarResumoDia() {
+  const m = mesArgs();
+  const texto = await call(() => api().gerar_resumo_dia(m.ano, m.mes, state.emAbertoMeses));
+  if (!texto) return;
+  const ok = await copyText(texto);
+  toast(ok ? 'Resumo copiado — é só colar no Teams' : 'Falha ao copiar o resumo', ok ? 'success' : 'error');
+}
+
+// Clique num item da faixa. Vencidas vai para Em aberto (a lista de trabalho); os demais abrem
+// o Histórico já recortado a partir da última abertura e no campo certo.
+function abrirMudanca(tipo) {
+  const d = state.mudancas;
+  if (!d || !d.desde) return;
+  if (tipo === 'vencidas') {
+    state.emAbertoChip = 'vencidas';
+    switchView('emaberto');
+    return;
+  }
+  state.historicoDesde = d.desde;
+  state.histPreservarDesde = true;
+  // zera os outros filtros para não cruzar com o recorte e devolver menos linhas que o número clicado
+  document.getElementById('filter-historico').value = '';
+  document.getElementById('filter-hist-mes').value = '';
+  document.getElementById('filter-hist-campo').value = { status: 'Status', pago: 'Pago', valor: '__valores' }[tipo] || '';
+  switchView('historico');
 }
 
 async function loadFaturas() {
@@ -1041,6 +1169,140 @@ function applyFilters() {
   state.faturasFiltradas = filtered;
   renderChips();
   renderTable('tbl-faturas', filtered, faturaCols(), faturaRowClass);
+}
+
+// --- Em aberto - Usinas ---
+// Vencidas e "vence ≤2d" de todos os meses da janela. Mesmas regras dos chips homônimos de
+// Faturas (FATURA_CHIPS): a diferença é só o recorte — aqui não é por mês de chegada.
+const EM_ABERTO_CHIPS = [
+  { key: 'all',        label: 'Todas',     pred: () => true },
+  { key: 'vencidas',   label: 'Vencidas',  pred: f => f['Situação Prazo'] === 'Vencida' },
+  { key: 'vence_logo', label: 'Vence ≤2d', pred: f => !!f['Vence Logo'] }
+];
+const emAbertoPred = key => EM_ABERTO_CHIPS.find(c => c.key === key).pred;
+
+// busca a lista da janela atual e guarda em state; devolve a lista, ou null se falhou
+async function fetchEmAberto() {
+  const lista = await call(() => api().carregar_em_aberto(state.emAbertoMeses));
+  if (!lista) return null;
+  state.emAberto = lista;
+  return lista;
+}
+
+// 'AAAA-MM' -> 'MM/AAAA'
+const mesPainelCurto = v => v ? `${v.slice(5, 7)}/${v.slice(0, 4)}` : '—';
+
+function emAbertoCols() {
+  // reaproveita a renderização das colunas de Faturas (NFF com cópia, Vencimento em vermelho,
+  // Valor Oracle com ⚠ de divergência) em vez de duplicá-la
+  const f = Object.fromEntries(faturaCols().map(c => [c.key, c]));
+  return [
+    { key: 'Mês Painel', label: 'Mês', render: v => mesPainelCurto(v) },
+    f['Projeto'], f['ACRONIMO'], f['Distribuidora'],
+    f['Competência'],
+    f['NFF'], f['UC'],
+    f['Vencimento'],
+    { key: 'Dias Prazo', label: 'Prazo em dias',
+      sortValue: row => row['Dias Prazo'] ?? 0,
+      render: (v, row) => {
+        if (v == null) return '—';
+        if (row['Situação Prazo'] === 'Vencida') {
+          return `<span class="status status-vencida">${Math.abs(v)} d de atraso</span>`;
+        }
+        return v === 0
+          ? `<span class="status status-nao-pago">vence hoje</span>`
+          : `<span class="status status-nao-pago">vence em ${v} d</span>`;
+      }
+    },
+    { key: 'Valor Fatura', label: 'Valor Fatura', render: v => v == null ? '—' : brl(v) },
+    f['Valor Oracle'],
+    f['Fatura ID']
+  ];
+}
+
+function renderEmAbertoCards() {
+  const venc = state.emAberto.filter(emAbertoPred('vencidas'));
+  const logo = state.emAberto.filter(emAbertoPred('vence_logo'));
+  const soma = xs => xs.reduce((s, x) => s + (x['Valor Fatura'] ?? 0), 0);
+  const cards = [
+    { label: 'Vencidas', value: venc.length, sub: brl(soma(venc)), cls: 'danger' },
+    { label: 'Vence em ≤2d', value: logo.length, sub: brl(soma(logo)), cls: 'warn' },
+    { label: 'Total em aberto', value: state.emAberto.length, sub: brl(soma(state.emAberto)), cls: '' }
+  ];
+  document.getElementById('cards-em-aberto').innerHTML = cards.map(c =>
+    `<div class="card ${c.cls}"><div class="label">${c.label}</div><div class="value">${c.value}</div>` +
+    `<div class="sub">${c.sub}</div></div>`
+  ).join('');
+}
+
+function renderEmAbertoChips() {
+  const el = document.getElementById('em-aberto-chips');
+  el.innerHTML = EM_ABERTO_CHIPS.map(c => {
+    const n = state.emAberto.filter(c.pred).length;
+    const active = state.emAbertoChip === c.key ? ' active' : '';
+    return `<button class="chip${active}" data-chip="${c.key}">${c.label}<span class="chip-count">${n}</span></button>`;
+  }).join('');
+  el.querySelectorAll('.chip').forEach(btn => {
+    btn.onclick = () => { state.emAbertoChip = btn.dataset.chip; applyEmAbertoFilters(); };
+  });
+}
+
+function applyEmAbertoFilters() {
+  const txt = document.getElementById('filter-em-aberto').value.toLowerCase();
+  const pred = emAbertoPred(state.emAbertoChip);
+  state.emAbertoFiltradas = state.emAberto.filter(f => {
+    if (!pred(f)) return false;
+    if (txt) {
+      const blob = `${f.Projeto} ${f.ACRONIMO} ${f.Distribuidora} ${f.NFF ?? ''} ${f.UC ?? ''}`.toLowerCase();
+      if (!blob.includes(txt)) return false;
+    }
+    return true;
+  });
+  renderEmAbertoCards();
+  renderEmAbertoChips();
+  renderTable('tbl-em-aberto', state.emAbertoFiltradas, emAbertoCols(), faturaRowClass);
+}
+
+async function loadEmAberto() {
+  document.getElementById('sel-em-aberto-meses').value = String(state.emAbertoMeses);
+  if (!await fetchEmAberto()) return;
+  applyEmAbertoFilters();
+  fetchLastUpdate();
+}
+
+function exportarEmAberto() {
+  const linhas = state.emAbertoFiltradas.map(f => ({
+    'Mês (chegada)': mesPainelCurto(f['Mês Painel']),
+    'Projeto': f.Projeto,
+    'Acrônimo': f.ACRONIMO,
+    'Distribuidora': f.Distribuidora,
+    'Competência': f['Competência'],
+    'NFF': f.NFF,
+    'UC': f.UC,
+    'Vencimento': f.Vencimento,
+    'Prazo Pagamento': f['Prazo Pagamento'],
+    'Situação Prazo': f['Situação Prazo'],
+    'Dias Prazo': f['Dias Prazo'],
+    'Valor Fatura': f['Valor Fatura'],
+    'Total Fatura': f['Total Fatura'],
+    'Valor Oracle': f['Valor Oracle'],
+    'Divergência Valor': f['Divergência Valor'],
+    'Fatura ID': f['Fatura ID']
+  }));
+  const fmt = iso => iso ? new Date(iso).toLocaleString('pt-BR') : 'sem carga';
+  const chip = EM_ABERTO_CHIPS.find(c => c.key === state.emAbertoChip) || EM_ABERTO_CHIPS[0];
+  const busca = document.getElementById('filter-em-aberto').value.trim();
+  const info = [
+    ['Exportado em', new Date().toLocaleString('pt-BR')],
+    ['Base consultada no Snowflake em', fmt(state.lastUpdateTs)],
+    ['FattureWeb no Snowflake até (última carga)', state.lastLoadFw ? fmt(state.lastLoadFw) : 'indisponível'],
+    ['Janela (meses de chegada, contando o corrente)', state.emAbertoMeses],
+    ['Linhas exportadas', state.emAbertoFiltradas.length],
+    ['Linhas da janela (sem filtro)', state.emAberto.length],
+    ['Filtro rápido (chip)', chip.label],
+    ['Busca', busca || '(vazia)'],
+  ];
+  exportar(linhas, `em_aberto_${hojeStr()}.xlsx`, 'faturas em aberto', info);
 }
 
 async function loadNffs() {
@@ -1272,9 +1534,15 @@ function switchView(view) {
 
   if (view === 'dashboard') loadDashboard();
   if (view === 'faturas') loadFaturas();
+  if (view === 'emaberto') loadEmAberto();
   if (view === 'parceiros') loadParceiros();
   if (view === 'quickinvoices') qiOnOpen();
-  if (view === 'historico') loadHistorico();
+  if (view === 'historico') {
+    // o recorte "desde a última abertura" só vale quando se chega por um link da faixa do Dashboard
+    if (!state.histPreservarDesde) state.historicoDesde = null;
+    state.histPreservarDesde = false;
+    loadHistorico();
+  }
   if (view === 'nffs') loadNffs();
   if (view === 'excel') carregarConfig();
 }
@@ -1295,6 +1563,13 @@ function init() {
     document.getElementById('filter-pago').onchange = applyFilters;
     document.getElementById('filter-prazo').onchange = applyFilters;
     document.querySelectorAll('.sel-mes').forEach(el => { el.onchange = onMesChange; });
+    // Em aberto: a janela de meses é consultada de novo (barato, sobre a base cacheada)
+    document.getElementById('sel-em-aberto-meses').onchange = e => {
+      state.emAbertoMeses = Number(e.target.value);
+      loadEmAberto();
+    };
+    document.getElementById('filter-em-aberto').oninput = applyEmAbertoFilters;
+    document.getElementById('btn-export-em-aberto').onclick = exportarEmAberto;
     document.getElementById('filter-parceiros').oninput = applyParceiroFilters;
     document.getElementById('btn-export-parceiros').onclick = exportarParceiros;
     document.querySelectorAll('.sel-mes-parc').forEach(el => {
@@ -1319,6 +1594,17 @@ function init() {
     // Este reconsulta o banco (o corte é no SQL), diferente do filtro de campo.
     document.getElementById('chk-carga-inicial').onchange = loadHistorico;
     document.getElementById('btn-export-historico').onclick = exportarHistorico;
+    document.getElementById('btn-hist-desde-limpar').onclick = () => {
+      state.historicoDesde = null;
+      document.getElementById('filter-hist-campo').value = '';
+      loadHistorico();
+    };
+    document.getElementById('btn-copiar-resumo').onclick = copiarResumoDia;
+    // faixa "o que mudou" do Dashboard (os itens são re-renderizados, então delegação)
+    document.getElementById('mudancas-banner').onclick = e => {
+      const a = e.target.closest('[data-mud]');
+      if (a) abrirMudanca(a.dataset.mud);
+    };
 
     // Quick Invoices Usinas
     document.getElementById('btn-qi-buscar').onclick = qiBuscar;

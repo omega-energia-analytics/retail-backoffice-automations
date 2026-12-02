@@ -1491,6 +1491,75 @@ def test_valor_fatura_usa_total_do_fw_e_cai_no_oracle():
     assert r['B-01']['Valor Fatura'] == 500.0
 
 
+# ---------------------------------------------------------------------------
+# Em aberto: vencidas de TODOS os meses (montar_mes só enxerga o mês de chegada)
+# ---------------------------------------------------------------------------
+def _em_aberto(linhas, meses=3, hoje=HOJE_SEX):
+    """linhas: (acronimo, chegada, vencimento, pagamento|None). Todas com Total 100,00."""
+    projetos = _df_projetos([(f'Usina {a}', a, 'CPFL', 5, 'FW') for a, *_ in linhas])
+    merged = pd.DataFrame([{
+        'ACRONIMO': a, 'NOTA_FISCAL': f'NF-{a}', 'DATA_REFERENCIA': ch, 'DATA_CHEGADA': ch,
+        'DATA_DE_PAGAMENTO': pg, 'PAGAMENTO': None, 'UC': '1',
+        'VENCIMENTO_FW': venc, 'TOTAL_DA_FATURA': '100,00',
+    } for a, ch, venc, pg in linhas])
+    for c in ('DATA_REFERENCIA', 'DATA_CHEGADA', 'DATA_DE_PAGAMENTO', 'PAGAMENTO', 'VENCIMENTO_FW'):
+        merged[c] = pd.to_datetime(merged[c], errors='coerce')
+    return monitor.montar_em_aberto(merged, projetos, meses=meses, hoje=hoje)
+
+
+def test_em_aberto_pega_vencida_de_mes_anterior_que_a_aba_do_mes_nao_mostra():
+    # a fatura chegou em outubro e venceu em 12/10; em 13/11 a aba de novembro não a enxerga
+    linhas = [('A', '2026-10-05', '2026-10-12', None)]
+    projetos = _df_projetos([('Usina A', 'A', 'CPFL', 5, 'FW')])
+    merged = pd.DataFrame([{
+        'ACRONIMO': 'A', 'NOTA_FISCAL': 'NF-A', 'DATA_REFERENCIA': '2026-10-05',
+        'DATA_CHEGADA': '2026-10-05', 'DATA_DE_PAGAMENTO': None, 'PAGAMENTO': None, 'UC': '1',
+        'VENCIMENTO_FW': '2026-10-12', 'TOTAL_DA_FATURA': '100,00',
+    }])
+    for c in ('DATA_REFERENCIA', 'DATA_CHEGADA', 'DATA_DE_PAGAMENTO', 'PAGAMENTO', 'VENCIMENTO_FW'):
+        merged[c] = pd.to_datetime(merged[c], errors='coerce')
+    nov = monitor.montar_mes(merged, projetos, 2026, 11, hoje=HOJE_SEX)
+    assert nov[0]['Situação Prazo'] is None            # a aba de novembro não mostra a vencida
+    r = _em_aberto(linhas)
+    assert [x['ACRONIMO'] for x in r] == ['A']
+    assert r[0]['Situação Prazo'] == 'Vencida'
+    assert r[0]['Mês Painel'] == '2026-10'
+
+
+def test_em_aberto_respeita_a_janela_de_meses():
+    linhas = [('A', '2026-10-05', '2026-10-12', None),    # outubro
+              ('B', '2026-11-05', '2026-11-10', None)]    # novembro (corrente)
+    assert [x['ACRONIMO'] for x in _em_aberto(linhas, meses=1)] == ['B']
+    assert sorted(x['ACRONIMO'] for x in _em_aberto(linhas, meses=2)) == ['A', 'B']
+
+
+def test_em_aberto_ignora_paga_em_dia_e_sem_vencimento():
+    r = _em_aberto([
+        ('A', '2026-11-05', '2026-11-10', '2026-11-09'),   # paga
+        ('B', '2026-11-05', '2026-11-30', None),           # em dia, longe de vencer
+        ('C', '2026-11-05', None, None),                   # sem vencimento no FattureWeb
+        ('D', '2026-11-05', '2026-11-10', None),           # vencida
+    ])
+    assert [x['ACRONIMO'] for x in r] == ['D']
+
+
+def test_em_aberto_inclui_vence_logo_depois_das_vencidas_e_ordena_por_urgencia():
+    # hoje = sexta 13/11
+    r = _em_aberto([
+        ('A', '2026-11-05', '2026-11-13', None),   # vence hoje (0d)   -> vence logo
+        ('B', '2026-11-05', '2026-11-12', None),   # vencida há 1 dia
+        ('C', '2026-10-05', '2026-10-20', None),   # vencida há 24 dias (mês anterior)
+        ('D', '2026-11-05', '2026-11-15', None),   # dom -> seg 16: 3 dias, ainda tranquila
+    ])
+    assert [x['ACRONIMO'] for x in r] == ['C', 'B', 'A']
+    assert [x['Situação Prazo'] for x in r] == ['Vencida', 'Vencida', 'Em dia']
+    assert r[2]['Vence Logo']
+
+
+def test_em_aberto_vazia_nao_quebra():
+    assert _em_aberto([('A', '2026-11-05', '2026-11-30', None)]) == []
+
+
 # --- selo de frescura: UPLOADED_AT do FW chega em UTC, a tela mostra BRT ---
 
 def test_utc_para_brt_subtrai_tres_horas():

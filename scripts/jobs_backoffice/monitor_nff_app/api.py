@@ -12,6 +12,7 @@ import db
 import monitor
 import config
 import parceiros
+import resumo
 
 class Api:
     def __init__(self):
@@ -25,6 +26,14 @@ class Api:
         # Quick Invoices Usinas: criado na 1ª vez que a tela é usada (ver _qi)
         self._quick_invoices = None
         db.init_db()
+        # "O que mudou desde a última abertura": a visita anterior é lida UMA vez, aqui, antes
+        # de qualquer carga desta sessão a sobrescrever (ver _registrar_visita). Fica fixa a
+        # sessão toda — recarregar ou auto-atualizar soma mudanças em vez de zerar o aviso.
+        try:
+            self._visita_anterior = db.ler_visita()
+        except Exception as e:
+            print(f"[api] visita anterior nao lida: {type(e).__name__}: {e}", flush=True)
+            self._visita_anterior = None
 
     def _base(self, force_refresh=False):
         """Devolve (df_merged, df_projetos), carregando/recarregando do Snowflake
@@ -48,9 +57,9 @@ class Api:
         Falha aqui não derruba a carga: o histórico é um registro paralelo, e
         ficar sem app por causa dele seria pior que ficar sem uma linha de log.
         """
+        agora = datetime.now().isoformat(timespec="seconds")
         try:
             df_merged, df_projetos = self._cache_base
-            agora = datetime.now().isoformat(timespec="seconds")
             total = 0
             for m in monitor.listar_meses(df_merged):
                 linhas = monitor.montar_mes(df_merged, df_projetos, m['ano'], m['mes'])
@@ -61,6 +70,45 @@ class Api:
             print(f"[api] historico: {total} mudancas registradas", flush=True)
         except Exception as e:
             print(f"[api] historico nao registrado: {type(e).__name__}: {e}", flush=True)
+        self._registrar_visita(agora)
+
+    def _registrar_visita(self, agora):
+        """Grava o instante desta carga e as faturas vencidas dela, para a PRÓXIMA abertura
+        comparar. `agora` é o mesmo `observado_em` do histórico (ver db.gravar_visita). Falha
+        aqui só desliga o aviso da próxima vez — nunca derruba a carga."""
+        try:
+            df_merged, df_projetos = self._cache_base
+            atuais = monitor.montar_em_aberto(df_merged, df_projetos)
+            db.gravar_visita(agora, [db.chave_vencida(l) for l in atuais
+                                     if l['Situação Prazo'] == 'Vencida'])
+        except Exception as e:
+            print(f"[api] visita nao registrada: {type(e).__name__}: {e}", flush=True)
+
+    def resumo_mudancas(self):
+        """O que mudou desde a última abertura do app: faturas que chegaram, foram pagas,
+        tiveram o valor alterado e as que ficaram vencidas. `desde` None = não há visita
+        anterior (primeira abertura com o recurso) e a UI mostra só uma explicação."""
+        import traceback
+        try:
+            antes = self._visita_anterior
+            if not antes:
+                return {"ok": True, "data": {"desde": None}}
+            df_merged, df_projetos = self._base()
+            contagem = db.mudancas_desde(antes['ultima_em'])
+            atuais = monitor.montar_em_aberto(df_merged, df_projetos)
+            novas = db.novas_vencidas(atuais, antes['vencidas'])
+            return {"ok": True, "data": {
+                "desde": antes['ultima_em'],
+                **contagem,
+                "novas_vencidas": [{
+                    "ACRONIMO": l['ACRONIMO'], "Mês Painel": l['Mês Painel'], "NFF": l['NFF'],
+                    "Valor Fatura": float(l['Valor Fatura']) if l.get('Valor Fatura') is not None else None,
+                } for l in novas],
+            }}
+        except Exception as e:
+            print(f"[api] ERRO em resumo_mudancas: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
     def set_window(self, w):
         self._window = w
@@ -87,12 +135,13 @@ class Api:
 
     # --- Histórico ---
     def buscar_historico(self, termo=None, limite=500, incluir_carga_inicial=False,
-                         mes_painel=None):
+                         mes_painel=None, desde=None):
         """Mudanças registradas, mais recentes primeiro. `termo` casa com
-        acrônimo, projeto ou NFF. A carga inicial fica de fora por padrão."""
+        acrônimo, projeto ou NFF. A carga inicial fica de fora por padrão.
+        `desde` (ISO): só o que foi observado depois — link do aviso do Dashboard."""
         try:
             return {"ok": True, "data": db.buscar_historico(
-                termo, limite, incluir_carga_inicial, mes_painel)}
+                termo, limite, incluir_carga_inicial, mes_painel, desde)}
         except Exception as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
@@ -187,6 +236,20 @@ class Api:
             return {"ok": True, "data": registros}
         except Exception as e:
             print(f"[api] ERRO em carregar_faturas: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def carregar_em_aberto(self, meses=monitor.EM_ABERTO_MESES):
+        """Faturas vencidas / a vencer em até 2 dias de todos os meses da janela (ver
+        monitor.montar_em_aberto). Fatia a base cacheada; não bate no Snowflake. Não é
+        cacheado de propósito: 'vencida' depende de hoje, e a conta é barata."""
+        import traceback
+        try:
+            print(f"[api] carregar_em_aberto(meses={meses})", flush=True)
+            df_merged, df_projetos = self._base()
+            return {"ok": True, "data": monitor.montar_em_aberto(df_merged, df_projetos, meses)}
+        except Exception as e:
+            print(f"[api] ERRO em carregar_em_aberto: {e}", flush=True)
             traceback.print_exc()
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
@@ -340,52 +403,40 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def gerar_resumo_dia(self, ano=None, mes=None, meses_em_aberto=monitor.EM_ABERTO_MESES):
+        """Texto do "Resumo do dia" (mês mostrado + vencidas/a vencer de todos os meses da janela +
+        o que mudou desde a última abertura) para colar no Teams. Só lê a base cacheada."""
+        import traceback
+        try:
+            print(f"[api] gerar_resumo_dia(ano={ano}, mes={mes}, janela={meses_em_aberto})", flush=True)
+            hoje = datetime.today()
+            ano, mes = ano or hoje.year, mes or hoje.month
+            df_merged, df_projetos = self._base()
+            linhas = monitor.montar_mes(df_merged, df_projetos, ano, mes)
+            em_aberto = monitor.montar_em_aberto(df_merged, df_projetos, meses_em_aberto)
+            mud = self.resumo_mudancas()
+            texto = resumo.texto_resumo(
+                resumo.contar_mes(linhas), linhas, em_aberto, ano, mes,
+                mudancas=mud["data"] if mud.get("ok") else None, hoje=hoje,
+                base_em=self._cache_ts, carga_fw=monitor.ULTIMA_CARGA_FW,
+                meses_janela=int(meses_em_aberto))
+            return {"ok": True, "data": texto}
+        except Exception as e:
+            print(f"[api] ERRO em gerar_resumo_dia: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
     def resumo_dashboard(self, ano=None, mes=None):
         import traceback
         try:
             print(f"[api] resumo_dashboard(ano={ano}, mes={mes}) chamado", flush=True)
             df_merged, df_projetos = self._base()
             f = monitor.montar_mes(df_merged, df_projetos, ano, mes)
-            total = len(f)
-            chegou = sum(1 for x in f if x['Status'] == 'Chegou')
-            chegou_atrasada = sum(1 for x in f if x['Status'] == 'Chegou atrasada')
-            atrasadas = sum(1 for x in f if x['Status'] == 'Atrasada')
-            pendentes = sum(1 for x in f if x['Status'] == 'Pendente')
-            atrasadas_fw = sum(1 for x in f if x['Status'] == 'Atrasada' and x['Forma Recebimento'] == 'FW')
-            proximas = sum(1 for x in f if x['Status'] == 'Pendente' and x.get('Dias Restantes') is not None and x['Dias Restantes'] <= 3)
-            # Pago: só conta entre as que já chegaram
-            ja_chegou = [x for x in f if x['Status'] in ('Chegou','Chegou atrasada')]
-            pagas = sum(1 for x in ja_chegou if x.get('Pago'))
-            # fatura de valor zero não tem o que pagar: sai do "A pagar" (ver montar_mes)
-            zeradas = sum(1 for x in ja_chegou if not x.get('Pago') and x.get('Fatura Zerada'))
-            # NFF cancelada no Oracle (sem versão válida da competência) também não é "a pagar"
-            canceladas = sum(1 for x in ja_chegou if not x.get('Pago') and not x.get('Fatura Zerada')
-                             and x.get('NFF Cancelada'))
-            nao_pagas = len(ja_chegou) - pagas - zeradas - canceladas
-            # prazo de pagamento (vencimento da fatura) já passou e não foi paga — mesma regra da coluna Prazo
-            vencidas = [x for x in f if x.get('Situação Prazo') == 'Vencida']
-            # a vencer em até DIAS_ALERTA_PRAZO dias (ver monitor._situacao_prazo)
-            vence_logo = [x for x in f if x.get('Vence Logo')]
-            soma = lambda xs: round(sum(x['Valor Fatura'] for x in xs if x.get('Valor Fatura') is not None), 2)
-            total_nffs = db.total_registros()
-            return {"ok": True, "data": {
-                "total_projetos": total,
-                "chegou": chegou,
-                "chegou_atrasada": chegou_atrasada,
-                "atrasadas": atrasadas,
-                "atrasadas_fw": atrasadas_fw,
-                "pendentes": pendentes,
-                "proximas_vencimento": proximas,
-                "pagas": pagas,
-                "nao_pagas": nao_pagas,
-                "vencidas": len(vencidas),
-                "vencidas_valor": soma(vencidas),
-                "vence_logo": len(vence_logo),
-                "vence_logo_valor": soma(vence_logo),
-                "zeradas": zeradas,
-                "canceladas": canceladas,
-                "total_nffs_db": total_nffs
-            }}
+            # a contagem mora em resumo.py: o texto do "Resumo do dia" usa a mesma, e card e
+            # texto não podem discordar
+            dados = resumo.contar_mes(f)
+            dados["total_nffs_db"] = db.total_registros()
+            return {"ok": True, "data": dados}
         except Exception as e:
             print(f"[api] ERRO em resumo_dashboard: {e}", flush=True)
             traceback.print_exc()

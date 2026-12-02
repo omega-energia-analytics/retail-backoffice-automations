@@ -30,7 +30,8 @@ monitor.py  → o pipeline de dados (pandas puro + as queries). É onde vive a r
 db.py       → SQLite local: controle_nff (NFFs enviadas pro Oracle) + historico_fatura
               (o que mudou no painel ao longo do tempo)
 config.py   → caminhos portáveis: env var > settings.json > default (~/Faturas Oracle/)
-quick_invoices.py → tela "QuickInvoices Usinas": busca, classifica e envia à planilha ADFDI
+resumo.py   → contagem do mês (cards do Dashboard) e texto do "Resumo do dia" p/ o Teams — puro
+quick_invoices.py → tela "QuickInvoices - Usinas": busca, classifica e envia à planilha ADFDI
               (reaproveita scripts/app/create_quick_invoices.py — ver a seção própria abaixo)
 ui/         → HTML/CSS/JS servidos localmente (sem framework, sem build, sem CDN)
 ```
@@ -266,7 +267,8 @@ com o pagamento — as colunas `Vencimento`, `Prazo Pagamento`, `Situação Praz
   O chip antigo "Vence ≤3d" virou **"Chega ≤3d"**: ele sempre mediu a **chegada** da fatura
   pendente (`Dias Restantes`), e o nome colidia com o vencimento de verdade.
 - **Só vale para o mês de chegada** que a aba está mostrando: uma fatura de outubro vencida e sem
-  pagamento não aparece em novembro. A visão por mês do vencimento é a da aba KPIs do observability.
+  pagamento não aparece em novembro. Para "o que está vencido agora, de qualquer mês" existe a página
+  **Em aberto - Usinas** (próxima seção). A visão por mês do vencimento é a da aba KPIs do observability.
 - Data de pagamento do degrau 3 (parcela) é aproximada, então `Paga no prazo`/`Paga com atraso`
   nessas faturas também é (a coluna `Fonte Pagamento` sinaliza).
 
@@ -294,6 +296,71 @@ No mesmo dia: a `stg_pagamentos_usinas.sql` ganhou a perna `MAPA_USINAS` que a
 entrava no painel mas nunca tinha o pagamento buscado — a regra "mude aqui também" do header não
 tinha sido seguida em 15/10/2026.
 
+### Em aberto - Usinas: vencidas de todos os meses
+
+A aba Faturas recorta pelo mês de **chegada**, então a fatura de outubro vencida e sem pagamento
+some em novembro — justo quando é a mais urgente. A página **Em aberto** responde outra pergunta:
+"o que eu preciso pagar ou cobrar agora?".
+
+`monitor.montar_em_aberto(df_merged, df_projetos, meses)` percorre os meses da janela, chama
+`montar_mes` em cada um e fica com `Situação Prazo == 'Vencida'` ou `Vence Logo`, acrescentando
+`Mês Painel` ('AAAA-MM', o mês de chegada). **Não tem regra própria**: o que ela diz é, por
+construção, o que a aba do mês diz. Ordem: vencidas antes das que ainda vencem e, dentro do grupo,
+a de maior urgência primeiro (`Dias Prazo` crescente).
+
+- **Janela padrão de 3 meses** (corrente + 2; `EM_ABERTO_MESES`), ajustável na tela (1/2/3/6/12).
+  Fatura vencida há muito e "sem pagamento" costuma ser pagamento que o Oracle não enxerga, não
+  cobrança de verdade; uma lista de trabalho cheia de histórico velho é uma lista que ninguém usa.
+  **Ainda não foi medido com a base real** quantas vencidas aparecem por janela — meça antes de
+  confiar no número de 6 e 12 meses.
+- **Herda a limitação do `montar_mes`**: uma linha por usina/mês. Uma 2ª fatura do mesmo mês fica
+  em `NFF Adicionais` na aba do mês e não entra aqui.
+- Os cards **Vencidas** e **Vence ≤2d** do Dashboard contam a janela inteira (o rótulo diz "últimos
+  N meses") e abrem esta página. Se a busca da janela falhar, caem nos números do mês.
+- Não é cacheada: "vencida" depende de hoje e a conta (alguns `montar_mes`) é barata.
+
+### O que mudou desde a última abertura (faixa do Dashboard)
+
+Faixa no topo do Dashboard: "Desde sua última abertura (02/12 08:50): 4 faturas chegaram · 1 paga ·
+2 ficaram vencidas (AA-01, BB-01) · 1 valor alterado". Cada item é um link: os de chegada, pagamento
+e valor abrem o **Histórico** recortado a partir daquele instante (`desde`) e no campo certo; o de
+vencidas abre a página Em aberto.
+
+- **Baseline por sessão.** A `Api` lê a visita anterior **uma vez**, no `__init__`, e a cada carga
+  sobrescreve a tabela `visita` (1 linha: instante da carga + conjunto de vencidas). Como o baseline
+  fica fixo na sessão, recarregar ou auto-atualizar *soma* mudanças em vez de zerar o aviso.
+- **O instante gravado é o `observado_em` do histórico** (mesma string), e a conta é
+  `observado_em > ultima_em`, estrito: as linhas da própria carga que a visita guardou já foram vistas.
+- **Chegaram / pagas / valor alterado** vêm do `historico_fatura` (`db.mudancas_desde`), contando
+  **faturas** (chave projeto/mês/competência/NFF) e não linhas. `Chegou ↔ Chegou atrasada` não é
+  chegada; a 1ª aparição de um valor (`valor_de` vazio) não é alteração; a carga inicial nunca entra.
+- **"Ficou vencida" NÃO vem do histórico.** Vencer não muda nenhum campo vigiado — é o tempo
+  passando. Por isso a `visita` guarda o conjunto de vencidas (`db.chave_vencida`: acrônimo|mês|NFF)
+  e `db.novas_vencidas` é a diferença contra o conjunto de agora. Não use `Situação Prazo` como campo
+  vigiado: na 1ª carga depois da mudança, todas as faturas existentes gerariam uma linha "de vazio
+  para X" e afogariam o log.
+- **Limites conhecidos:** é por PC (o SQLite é local); o histórico só registra o que o app viu com a
+  base carregada, então um fim de semana sem abrir aparece junto na segunda; usina nova em `PROJETOS`
+  que já tenha faturas na base conta como "chegaram" nos meses antigos; os links de chegada/pagamento
+  mostram *todas* as transições do campo `Status`/`Pago` no recorte (inclui `Pendente → Atrasada`),
+  então o número da faixa pode ser menor que as linhas do Histórico.
+- Primeira abertura com o recurso (sem `visita`): a faixa só explica que passa a valer na próxima.
+
+### Resumo do dia para colar no Teams
+
+Botão **📋 Copiar resumo do dia** no Dashboard. `Api.gerar_resumo_dia` junta o mês do seletor, a
+janela de Em aberto da tela e a faixa "o que mudou" e devolve **texto simples** (emoji + quebra de
+linha) — negrito e tabela dependem de como o Teams interpreta a colagem; só vale a v2 depois de testar
+no PC de quem usa. Seções: mês (chegaram/pendentes/atrasadas/pagas/a pagar), vencidas, vencem em até
+2 dias, ainda não chegaram (agrupadas por distribuidora, que é como se cobra), divergência de valor
+FW × Oracle e "desde a última abertura". Seção vazia não aparece; até 10 itens por seção, com
+"… e mais N". O cabeçalho diz de quando é a base e a última carga do FattureWeb.
+
+O texto mora em `resumo.py` (puro, testado). A **contagem do mês também**: `resumo.contar_mes` era
+inline no `resumo_dashboard`, e agora cards e texto usam a mesma função — número que o card mostra e
+o texto contradiz seria pior que não ter o texto. A extração foi conferida contra o código antigo
+em 2.000 conjuntos de linhas aleatórias (resultado idêntico).
+
 ### A aba KPIs do monitor de observability lê esta base
 
 `observability/monitor_observability_app` (aba KPIs) não tem query própria: chama
@@ -310,7 +377,7 @@ de pagamento e valores batam com este painel por construção. Consequências pa
 - Renomear ou remover colunas do `df_merged` quebra a aba KPIs — os testes dela
   (`jobs_backoffice/tests/test_kpis_cusd.py`) carregam este `monitor.py` e pegam isso.
 
-### QuickInvoices Usinas: o notebook dentro do monitor, em dois passos
+### QuickInvoices - Usinas: o notebook dentro do monitor, em dois passos
 
 A tela faz o que `notebooks/nb_quick_invoices.ipynb` faz (`CreateQuickInvoices.run`), reaproveitando
 a **mesma classe** — query, bloqueio de usinas, `rename_maps`, escrita e log do KPI. O notebook

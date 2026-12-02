@@ -6,6 +6,7 @@ Duas tabelas, propósitos diferentes:
 - `historico_fatura`: o que o painel mostrou ao longo do tempo. Grava só MUDANÇA,
   não snapshot — ver `registrar_snapshot`.
 """
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -141,6 +142,19 @@ def init_db():
         conn.execute("""
             CREATE INDEX IF NOT EXISTS ix_hist_ordem
             ON historico_fatura (observado_em DESC, mes_painel DESC, id DESC)
+        """)
+        # Última visita: a base do aviso "o que mudou desde a última abertura" (Dashboard).
+        # UMA linha só (id = 1), sobrescrita a cada carga: guarda o instante da última carga —
+        # o MESMO `observado_em` que o histórico gravou, então "linhas depois dele" é "o que
+        # mudou depois" — e o conjunto de faturas vencidas naquele momento. As vencidas ficam
+        # aqui e não no histórico porque vencer não é mudança de dado: é o tempo passando, e
+        # nenhum campo vigiado se mexe quando o prazo vence. Só diferença de conjunto acusa.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS visita (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                ultima_em TEXT NOT NULL,
+                vencidas TEXT NOT NULL DEFAULT '[]'
+            )
         """)
         conn.commit()
 
@@ -404,7 +418,7 @@ def meses_historico():
 
 
 def buscar_historico(termo=None, limite=500, incluir_carga_inicial=False,
-                     mes_painel=None):
+                     mes_painel=None, desde=None):
     """Mudanças mais recentes primeiro. `termo` casa com acrônimo, projeto ou
     NFF — a busca é uma só porque quem procura 'GO-RIQ-01' e quem procura
     '047744547' quer a mesma tela.
@@ -458,6 +472,11 @@ def buscar_historico(termo=None, limite=500, incluir_carga_inicial=False,
         if inicial:
             where.append("observado_em > ?")
             params.append(inicial)
+    # `desde` (ISO): só o que foi observado DEPOIS dele — é o link do aviso do Dashboard
+    # ("o que mudou desde a última abertura"). Estrito, como em `mudancas_desde`.
+    if desde:
+        where.append("observado_em > ?")
+        params.append(desde)
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY observado_em DESC, mes_painel DESC, id DESC LIMIT ?"
@@ -465,6 +484,88 @@ def buscar_historico(termo=None, limite=500, incluir_carga_inicial=False,
     with conn_ctx() as conn:
         rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
+
+
+# --- última visita: "o que mudou desde a última abertura" ---
+STATUS_CHEGOU = ('Chegou', 'Chegou atrasada')
+
+
+def ler_visita():
+    """Estado gravado pela última carga: {'ultima_em': ISO, 'vencidas': set(chaves)}, ou None
+    se nunca houve (primeira abertura com o recurso)."""
+    with conn_ctx() as conn:
+        row = conn.execute("SELECT ultima_em, vencidas FROM visita WHERE id = 1").fetchone()
+    if not row:
+        return None
+    try:
+        vencidas = set(json.loads(row['vencidas']))
+    except (ValueError, TypeError):
+        vencidas = set()
+    return {'ultima_em': row['ultima_em'], 'vencidas': vencidas}
+
+
+def gravar_visita(ultima_em, chaves_vencidas):
+    """Sobrescreve a última visita. `ultima_em` tem que ser o `observado_em` da carga que acabou
+    de gravar o histórico (ver Api._registrar_historico); com outro relógio, as linhas dessa carga
+    cairiam do lado errado da comparação `observado_em > ultima_em`."""
+    with conn_ctx() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO visita (id, ultima_em, vencidas) VALUES (1, ?, ?)",
+            (ultima_em, json.dumps(sorted(set(chaves_vencidas)))))
+        conn.commit()
+
+
+def chave_vencida(linha):
+    """Identidade de uma fatura na lista de vencidas: (acrônimo, mês de chegada, NFF).
+
+    Uma linha de `monitor.montar_em_aberto` — o `Mês Painel` é o que impede a mesma usina de
+    colidir entre meses, e a NFF, a 2ª fatura do mês que passa a ser a exibida."""
+    return f"{linha.get('ACRONIMO') or ''}|{linha.get('Mês Painel') or ''}|{linha.get('NFF') or ''}"
+
+
+def novas_vencidas(atuais, chaves_anteriores):
+    """Faturas vencidas agora que não estavam vencidas na última visita.
+
+    `atuais`: linhas de `montar_em_aberto` (vencidas E a-vencer; só `Situação Prazo == 'Vencida'`
+    conta). Pega tanto a que estava em dia e venceu quanto a que chegou já vencida."""
+    return [l for l in atuais
+            if l.get('Situação Prazo') == 'Vencida'
+            and chave_vencida(l) not in chaves_anteriores]
+
+
+def mudancas_desde(desde):
+    """Quantas faturas chegaram, foram pagas ou tiveram o valor alterado depois de `desde` (ISO).
+
+    Conta FATURAS (chave projeto/mês/competência/NFF), não linhas do log: uma fatura que muda
+    duas vezes no mesmo intervalo é um acontecimento só. A carga inicial nunca entra — é o retrato
+    de quando o log nasceu, não mudança (ver `carga_inicial_em`).
+
+    - chegaram: Status passou a 'Chegou'/'Chegou atrasada' (vindo de outra coisa ou do nada —
+      uma fatura vista pela 1ª vez já chegada também chegou desde a última visita). Trocar entre
+      os dois não é chegada.
+    - pagas: Pago passou a 'sim'.
+    - valor_mudou: Total Fatura / Valor Oracle trocou de um valor para OUTRO. A 1ª aparição do
+      valor (valor_de vazio) não é alteração.
+    """
+    inicial = carga_inicial_em()
+    corte = max(desde, inicial) if inicial else desde
+    with conn_ctx() as conn:
+        rows = conn.execute("""
+            SELECT projeto, mes_painel, competencia, nff, campo, valor_de, valor_para
+            FROM historico_fatura
+            WHERE observado_em > ? AND campo IN ('Status', 'Pago', 'Total Fatura', 'Valor Oracle')
+        """, (corte,)).fetchall()
+    chegaram, pagas, valor = set(), set(), set()
+    for r in rows:
+        fatura = (r['projeto'], r['mes_painel'], r['competencia'], r['nff'])
+        campo, de, para = r['campo'], r['valor_de'], r['valor_para']
+        if campo == 'Status' and para in STATUS_CHEGOU and de not in STATUS_CHEGOU:
+            chegaram.add(fatura)
+        elif campo == 'Pago' and para == 'sim' and de != 'sim':
+            pagas.add(fatura)
+        elif campo in CAMPOS_VALOR and de is not None and de != para:
+            valor.add(fatura)
+    return {'chegaram': len(chegaram), 'pagas': len(pagas), 'valor_mudou': len(valor)}
 
 
 def total_historico():

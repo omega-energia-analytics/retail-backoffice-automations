@@ -10,8 +10,9 @@
     <div class="logo">⚡ Monitor NFF</div>
     <nav>
       <button class="nav-btn active" data-view="dashboard">📊 Dashboard</button>
-      <button class="nav-btn" data-view="faturas">📋 Faturas Usinas</button>
-      <button class="nav-btn" data-view="quickinvoices">⚡ QuickInvoices Usinas</button>
+      <button class="nav-btn" data-view="faturas">📋 Faturas - Usinas</button>
+      <button class="nav-btn" data-view="emaberto">🚨 Em aberto - Usinas</button>
+      <button class="nav-btn" data-view="quickinvoices">⚡ QuickInvoices - Usinas</button>
       <button class="nav-btn" data-view="parceiros">🤝 Faturas Parceiro</button>
       <button class="nav-btn" data-view="historico">📜 Histórico</button>
       <!-- <button class="nav-btn" data-view="nffs">🗂 NFFs</button> -->
@@ -34,14 +35,16 @@
       <div class="filters">
         <label class="mes-label" for="sel-mes-dash">Mês:</label>
         <select id="sel-mes-dash" class="sel-mes" title="Mês pela data de apresentação da fatura"></select>
+        <button id="btn-copiar-resumo" class="secondary" title="Copia um texto com o resumo do dia (mês, vencidas, a vencer, atrasadas, divergências e o que mudou) para colar no Teams">📋 Copiar resumo do dia</button>
       </div>
+      <div class="banner hidden" id="mudancas-banner"></div>
       <div class="cards" id="cards-dashboard"></div>
       <p class="muted">Clique num card para ver as faturas correspondentes na lista.</p>
     </section>
 
     <!-- FATURAS -->
     <section id="view-faturas" class="view">
-      <h1>Faturas Usinas — todos os projetos</h1>
+      <h1>Faturas - Usinas — todos os projetos</h1>
       <div class="chips" id="faturas-chips"></div>
       <div class="filters">
         <label class="mes-label" for="sel-mes-faturas">Mês:</label>
@@ -73,9 +76,32 @@
       <div class="table-wrap"><table id="tbl-faturas"></table></div>
     </section>
 
+    <!-- EM ABERTO: vencidas / a vencer de TODOS os meses da janela (a aba Faturas é por mês de chegada) -->
+    <section id="view-emaberto" class="view">
+      <h1>Em aberto - Usinas — o que pagar e cobrar agora</h1>
+      <div class="cards" id="cards-em-aberto"></div>
+      <div class="chips" id="em-aberto-chips"></div>
+      <div class="filters">
+        <label class="mes-label" for="sel-em-aberto-meses">Janela:</label>
+        <select id="sel-em-aberto-meses" title="Quantos meses de chegada olhar, contando o corrente">
+          <option value="1">Só o mês corrente</option>
+          <option value="2">Últimos 2 meses</option>
+          <option value="3" selected>Últimos 3 meses</option>
+          <option value="6">Últimos 6 meses</option>
+          <option value="12">Últimos 12 meses</option>
+        </select>
+        <input type="text" id="filter-em-aberto" placeholder="Buscar projeto / acrônimo / distribuidora / NFF...">
+        <button id="btn-export-em-aberto" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
+      </div>
+      <p class="muted">Faturas de qualquer mês da janela com o prazo de pagar vencido, ou que vencem em até 2 dias.
+        A aba <strong>Faturas - Usinas</strong> mostra só o mês de chegada; aqui a fatura de outubro não some em novembro.
+        Mostra a fatura exibida de cada usina em cada mês — uma 2ª fatura do mesmo mês fica em <em>NFF Adicionais</em> na aba do mês.</p>
+      <div class="table-wrap"><table id="tbl-em-aberto"></table></div>
+    </section>
+
     <!-- QUICK INVOICES USINAS -->
     <section id="view-quickinvoices" class="view">
-      <h1>Quick Invoices Usinas — montar a planilha de NFFs</h1>
+      <h1>QuickInvoices - Usinas — montar a planilha de NFFs</h1>
       <div class="filters qi-filters">
         <label class="mes-label" for="qi-dias">Últimos</label>
         <input type="number" id="qi-dias" class="qi-dias" min="1" max="365" value="30"
@@ -141,6 +167,7 @@
           <option value="Data Chegada">Data Chegada</option>
           <option value="Total Fatura">Total Fatura</option>
           <option value="Valor Oracle">Valor Oracle</option>
+          <option value="__valores">Valores (Total Fatura / Oracle)</option>
           <option value="Fonte Pagamento">Fonte Pagamento</option>
         </select>
         <select id="filter-hist-limite" title="Quantas linhas trazer do log por consulta">
@@ -157,6 +184,10 @@
       </div>
       <p class="muted">Só mudanças ficam registradas — abrir o app sem nada mudar não gera linha.
         Busque por uma usina ou por uma NFF para ver a linha do tempo dela.</p>
+      <p class="banner hidden" id="hist-desde">
+        <span id="hist-desde-txt"></span>
+        <button id="btn-hist-desde-limpar" class="secondary">Ver tudo</button>
+      </p>
       <p class="muted" id="hist-origem">—</p>
       <div class="table-wrap"><table id="tbl-historico"></table></div>
     </section>

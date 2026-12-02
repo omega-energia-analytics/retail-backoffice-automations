@@ -26,7 +26,7 @@ body {
 
 /* Sidebar */
 .sidebar {
-  width: 220px;
+  width: 250px;  /* cabe "⚡ QuickInvoices - Usinas" / "🚨 Em aberto - Usinas" sem quebrar linha */
   background: var(--panel);
   border-right: 1px solid var(--border);
   display: flex;
@@ -155,6 +155,16 @@ input { flex: 1; max-width: 320px; }
 
 .badge { background: var(--panel-2); padding: 4px 10px; border-radius: 4px; font-size: 12px; color: var(--muted); }
 .muted { color: var(--muted); margin-bottom: 16px; }
+/* Faixa de aviso (Dashboard: "o que mudou desde a última abertura"; Histórico: recorte por data) */
+.banner {
+  background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 14px; line-height: 1.8;
+}
+.banner.hidden { display: none; }
+.banner.quieta { border-left-color: var(--border); color: var(--muted); }
+.banner a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.banner .sep { color: var(--muted); margin: 0 8px; }
+.banner button { margin-left: 12px; padding: 4px 10px; }
 code { background: var(--panel-2); padding: 2px 6px; border-radius: 3px; font-size: 12px; }
 
 button.primary {

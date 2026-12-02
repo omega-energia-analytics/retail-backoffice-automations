@@ -31,6 +31,7 @@ db.py       → SQLite local: controle_nff (NFFs enviadas pro Oracle) + historic
               (o que mudou no painel ao longo do tempo)
 config.py   → caminhos portáveis: env var > settings.json > default (~/Faturas Oracle/)
 resumo.py   → contagem do mês (cards do Dashboard) e texto do "Resumo do dia" p/ o Teams — puro
+anotacoes.py → anotações por fatura, compartilhadas pelo SharePoint (um JSON imutável por evento)
 quick_invoices.py → tela "QuickInvoices - Usinas": busca, classifica e envia à planilha ADFDI
               (reaproveita scripts/app/create_quick_invoices.py — ver a seção própria abaixo)
 ui/         → HTML/CSS/JS servidos localmente (sem framework, sem build, sem CDN)
@@ -361,6 +362,56 @@ inline no `resumo_dashboard`, e agora cards e texto usam a mesma função — n�
 o texto contradiz seria pior que não ter o texto. A extração foi conferida contra o código antigo
 em 2.000 conjuntos de linhas aleatórias (resultado idêntico).
 
+### Anotações por fatura: o mesmo princípio do log do Quick Invoices
+
+Coluna **Obs** em *Faturas - Usinas* e *Em aberto - Usinas* (e chip **Com obs**): clicar abre um
+modal com a conversa daquela fatura e um campo para anotar. Existe porque a cobrança tem coisas que o
+dado não guarda ("liguei na distribuidora, prometeram a 2ª via para quarta") e **mais de uma pessoa
+olha a mesma fatura** — por isso não é SQLite local, e sim a pasta compartilhada do SharePoint.
+
+O princípio é o do `app/quick_invoices_log.py` (ler o docstring de `anotacoes.py`):
+
+- **Um JSON imutável por evento**, nome `AAAAMMDDTHHMMSS_usuário_máquina_sufixo.json`. Ninguém edita
+  arquivo de ninguém, então **não há conflito de escrita** — o motivo de não pôr o SQLite numa pasta
+  compartilhada/OneDrive (dois escritores corrompem o arquivo).
+- **Local primeiro**: grava em `~/Faturas Oracle/anotacoes_monitor_nff/pendentes/`, sobe pelo Graph e
+  move para `enviados/`. Sem rede a anotação fica salva (marcada ⏳ "só neste PC") e sobe no próximo
+  sincronismo; nunca se perde.
+- **Leitura listando a pasta**, com a janela (`JANELA_DIAS` = 365) filtrada pelo nome do arquivo antes
+  do download. O que já veio fica em `enviados/`, então só o que é novo baixa.
+- **Pasta própria no SharePoint** (`anotacoes_monitor_nff.pasta_shp` no `conf_cusd_invoices.yml`),
+  separada de `log_quickinvoices`: o `baixar_logs_sharepoint` baixa **todo `.json`** de lá e o KPI 1 lê
+  esse log. Misturar formatos desperdiçaria download e arriscaria o KPI.
+- **Quem escreve é o app** (client_credentials, `.env`); o autor é o usuário do Windows, gravado dentro
+  do JSON. Serve para anotação interna, **não é trilha de auditoria**.
+
+Decisões que não são óbvias:
+
+- **A chave é (acrônimo, mês do painel), sem NFF.** A anotação de cobrança nasce *antes* da nota
+  ("a fatura não chegou, cobrei a distribuidora"); com a NFF na chave ela se perderia no dia em que a
+  nota chega — o mesmo problema de órfã do histórico (`_adotar_sem_nff`). Consequência: a mesma
+  anotação aparece nas duas páginas (o `Mês Painel` da linha de Em aberto é o mês de chegada, igual ao
+  mês do seletor de Faturas) e **uma 2ª fatura da mesma usina no mesmo mês compartilha a conversa**.
+- **Editar não existe; excluir é um evento novo** (`exclusao`, com o `alvo`), porque arquivo não se
+  altera. Qualquer pessoa pode excluir (pede confirmação). O arquivo da anotação **continua no
+  SharePoint**; a tela é a junção dos eventos (`consolidar`). Para corrigir, escreve-se outra anotação.
+- **`criado_em` tem microssegundos** de propósito: com segundos, duas anotações seguidas empatavam e o
+  desempate pelo id (aleatório) embaralhava a conversa.
+- **Não é ao vivo.** Quem escreveu vê na hora; as outras pessoas veem depois do próximo sincronismo:
+  abrir uma tela com a coluna, **botão Atualizar** (e o auto-atualizar de 15 min, que usa o mesmo
+  caminho) ou ao salvar. A tela abre com o que está no disco e sincroniza em seguida, sem travar. As
+  telas Parceiros, QuickInvoices e Histórico não sincronizam (não têm a coluna). A aba Info do export
+  diz quando foi o último sincronismo — "por que a anotação X não aparece?" tem resposta.
+- **Texto digitado entra sempre escapado** (`esc`) antes de virar HTML; limite de 1.000 caracteres.
+  `Esc` não fecha o modal com texto digitado; `Ctrl+Enter` salva.
+- Os exports de Faturas e Em aberto ganham a coluna **Observações** (no fim) com autor, data e texto.
+
+O serviço (`AnotacoesService`) recebe token, upload e download por injeção; os testes
+(`tests/test_anotacoes.py`) simulam o SharePoint com um dict e duas "máquinas" (duas pastas locais).
+**O que a suíte não cobre:** a escrita real na pasta nova do SharePoint (a permissão do app já vale
+para `log_quickinvoices`, no mesmo drive, mas a pasta nova só passa a existir no primeiro envio — teste
+salvando uma anotação e conferindo o arquivo no SharePoint antes de divulgar).
+
 ### A aba KPIs do monitor de observability lê esta base
 
 `observability/monitor_observability_app` (aba KPIs) não tem query própria: chama
@@ -496,6 +547,7 @@ uma usina aparecer errada no painel, é essa saída que diz em qual degrau ela s
 |---|---|---|
 | `arquivo_excel` | `MONITOR_NFF_ARQUIVO_EXCEL` | `~/Faturas Oracle/CreateQuickInvoices.xlsm` |
 | `db_path` | `MONITOR_NFF_DB_PATH` | `~/Faturas Oracle/controle_nff.db` |
+| `pasta_anotacoes` | `MONITOR_NFF_PASTA_ANOTACOES` | `~/Faturas Oracle/anotacoes_monitor_nff/` |
 | `aba` | `MONITOR_NFF_ABA` | `NFFs` |
 | `header_linha` | `MONITOR_NFF_HEADER_LINHA` | `7` |
 

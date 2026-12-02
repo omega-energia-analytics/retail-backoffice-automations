@@ -38,7 +38,15 @@ const state = {
   // faixa; histPreservarDesde diz à próxima troca de view que o recorte foi pedido (e não é resto).
   mudancas: null,
   historicoDesde: null,
-  histPreservarDesde: false
+  histPreservarDesde: false,
+  // Anotações por fatura (compartilhadas pelo SharePoint — ver anotacoes.py). `anotacoes` é
+  // 'ACRONIMO|AAAA-MM' -> [notas, da mais antiga à mais nova]; anotStatus vem do último sync.
+  anotacoes: {},
+  anotStatus: { pendentes: 0, avisos: [], sincronizado_em: null },
+  anotCarregadas: false,
+  anotSincronizando: false,
+  obsAberta: null,        // { acr, mes } da fatura cujo modal está aberto
+  obsConfirmar: null      // evento_id aguardando "excluir mesmo?"
 };
 
 const MESES_NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -72,8 +80,48 @@ const FATURA_CHIPS = [
   { key: 'vencidas',  label: 'Vencidas',   pred: f => f['Situação Prazo'] === 'Vencida' },
   // Não paga e vence em até 2 dias (monitor.DIAS_ALERTA_PRAZO) — o selo âmbar da coluna Prazo.
   { key: 'vence_logo',label: 'Vence ≤2d',  pred: f => !!f['Vence Logo'] },
-  { key: 'canceladas',label: 'NFF cancelada', pred: f => (f.Status === 'Chegou' || f.Status === 'Chegou atrasada') && !f.Pago && !f['Fatura Zerada'] && !!f['NFF Cancelada'] }
+  { key: 'canceladas',label: 'NFF cancelada', pred: f => (f.Status === 'Chegou' || f.Status === 'Chegou atrasada') && !f.Pago && !f['Fatura Zerada'] && !!f['NFF Cancelada'] },
+  // Faturas que já têm anotação (sem card correspondente no dashboard)
+  { key: 'obs',       label: 'Com obs',    pred: f => notasDe(f).length > 0 }
 ];
+
+// --- anotações: chave e texto ---
+// Texto de anotação é digitado por pessoas: vai SEMPRE por `esc` (definido mais abaixo, junto do
+// Quick Invoices) antes de entrar em innerHTML.
+const pad2 = n => String(n).padStart(2, '0');
+// Mês do painel ('AAAA-MM') de uma linha: Em aberto traz `Mês Painel`; a aba Faturas é o mês do seletor.
+function mesPainelDe(row) {
+  if (row['Mês Painel']) return row['Mês Painel'];
+  const m = mesArgs();
+  return `${m.ano}-${pad2(m.mes)}`;
+}
+const obsKey = (acr, mes) => `${acr}|${mes}`;
+function notasDe(row) { return state.anotacoes[obsKey(row.ACRONIMO, mesPainelDe(row))] || []; }
+const truncar = (t, n) => { const s = String(t).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+// 'AAAA-MM-DDTHH:MM:SS...' -> 'dd/mm hh:mm'
+function dataHoraCurta(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '' : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+// Todas as anotações da linha numa célula só, para o Excel
+function obsParaExcel(row) {
+  return notasDe(row).map(n => `${n.autor} (${dataHoraCurta(n.criado_em)}): ${n.texto}`).join(' | ');
+}
+
+// Coluna Obs: "＋" quando não há anotação; senão contagem + prévia da última (⏳ = ainda só neste PC)
+const OBS_COL = {
+  key: 'Obs', label: 'Obs',
+  sortValue: row => notasDe(row).length,
+  render: (v, row) => {
+    const notas = notasDe(row);
+    const attrs = `data-obs-acr="${esc(row.ACRONIMO)}" data-obs-mes="${esc(mesPainelDe(row))}"`;
+    if (!notas.length) return `<span class="obs-add" ${attrs} title="Anotar">＋</span>`;
+    const ult = notas[notas.length - 1];
+    const pend = notas.some(n => n.pendente) ? ' ⏳' : '';
+    return `<span class="obs-nota" ${attrs} title="${esc(ult.autor + ': ' + ult.texto)}">` +
+           `📝 ${notas.length} · ${esc(truncar(ult.texto, 28))}${pend}</span>`;
+  }
+};
 
 // --- helpers ---
 function toast(msg, type = '') {
@@ -303,7 +351,8 @@ function faturaCols() {
           ? `<span class="status status-nao-pago">A pagar</span>`
           : `<span class="status status-neutro">—</span>`;
       }
-    }
+    },
+    OBS_COL
   ];
 }
 
@@ -1131,6 +1180,7 @@ async function loadFaturas() {
   state.faturas = fat;
   applyFilters();
   fetchLastUpdate();
+  ensureAnotacoes();
 }
 
 function renderChips() {
@@ -1171,13 +1221,131 @@ function applyFilters() {
   renderTable('tbl-faturas', filtered, faturaCols(), faturaRowClass);
 }
 
+// --- Anotações por fatura (compartilhadas pelo SharePoint) ---
+// A tela abre com o que já está no disco deste PC (instantâneo) e sincroniza com o SharePoint em
+// seguida, sem travar: a rede pode demorar ou cair, e a coluna Obs não pode esperar por isso.
+// Quem escreveu vê a anotação na hora; as outras pessoas, depois do próximo sincronismo
+// (abrir o app, botão Atualizar ou auto-atualizar) — não é ao vivo.
+function aplicarAnotacoes(d) {
+  const mapa = {};
+  for (const n of d.notas || []) {
+    const k = obsKey(n.acronimo, n.mes_painel);
+    if (!mapa[k]) mapa[k] = [];
+    mapa[k].push(n);
+  }
+  state.anotacoes = mapa;
+  state.anotStatus = { pendentes: d.pendentes || 0, avisos: d.avisos || [], sincronizado_em: d.sincronizado_em || null };
+  rerenderObs();
+}
+
+// redesenha a tabela visível e o modal (se aberto) com as anotações atuais
+function rerenderObs() {
+  const v = (document.querySelector('.nav-btn.active') || {}).dataset;
+  if (v && v.view === 'faturas') applyFilters();
+  else if (v && v.view === 'emaberto') applyEmAbertoFilters();
+  if (state.obsAberta && !document.getElementById('obs-modal').classList.contains('hidden')) renderObs();
+}
+
+async function sincronizarAnotacoes() {
+  if (state.anotSincronizando) return;
+  state.anotSincronizando = true;
+  try {
+    const r = await api().anotacoes_sincronizar();
+    if (r && r.ok) aplicarAnotacoes(r.data);
+  } catch (e) { /* sem rede não bloqueia: o que está no disco continua valendo */ }
+  finally { state.anotSincronizando = false; }
+}
+
+// 1ª vez que uma tela com a coluna Obs abre na sessão: disco agora, SharePoint em seguida
+async function ensureAnotacoes() {
+  if (state.anotCarregadas) return;
+  state.anotCarregadas = true;
+  try {
+    const r = await api().anotacoes_listar();
+    if (r && r.ok) aplicarAnotacoes(r.data);
+  } catch (e) { /* idem */ }
+  sincronizarAnotacoes();   // de propósito sem await
+}
+
+function abrirObs(acr, mes) {
+  state.obsAberta = { acr, mes };
+  state.obsConfirmar = null;
+  document.getElementById('obs-texto').value = '';
+  document.getElementById('obs-modal').classList.remove('hidden');
+  renderObs();
+  document.getElementById('obs-texto').focus();
+}
+
+function fecharObs() {
+  document.getElementById('obs-modal').classList.add('hidden');
+  state.obsAberta = null;
+  state.obsConfirmar = null;
+}
+
+function renderObs() {
+  const { acr, mes } = state.obsAberta;
+  document.getElementById('obs-titulo').textContent = `Anotações — ${acr} · ${mesPainelBR(mes)}`;
+  const notas = state.anotacoes[obsKey(acr, mes)] || [];
+  document.getElementById('obs-lista').innerHTML = notas.length
+    ? notas.map(n => {
+        const excluir = state.obsConfirmar === n.evento_id
+          ? `<span>Excluir mesmo? <button class="obs-excluir" data-obs-del-sim="${esc(n.evento_id)}">Sim</button>` +
+            `<button class="obs-excluir" data-obs-del-nao="1">Não</button></span>`
+          : `<button class="obs-excluir" data-obs-del="${esc(n.evento_id)}" title="Esconde a anotação para todos">Excluir</button>`;
+        const pend = n.pendente ? ' · ⏳ só neste PC, ainda não subiu ao SharePoint' : '';
+        return `<div class="obs-item${n.pendente ? ' pendente' : ''}">` +
+               `<div class="obs-meta"><span>${esc(n.autor || '—')} · ${esc(dataHoraCurta(n.criado_em))}${pend}</span>${excluir}</div>` +
+               `<div class="obs-texto">${esc(n.texto)}</div></div>`;
+      }).join('')
+    : '<p class="muted">Nenhuma anotação ainda para esta fatura neste mês.</p>';
+
+  const st = state.anotStatus;
+  const el = document.getElementById('obs-status');
+  if (st.avisos && st.avisos.length) {
+    el.className = 'muted obs-status aviso';
+    el.textContent = '⚠ ' + st.avisos[0];
+  } else {
+    el.className = 'muted obs-status';
+    el.textContent = st.sincronizado_em
+      ? `Sincronizado com o SharePoint às ${dataHoraCurta(st.sincronizado_em).slice(-5)}. As anotações de outras pessoas aparecem depois do próximo sincronismo (botão Atualizar).`
+      : 'Ainda não sincronizado com o SharePoint nesta sessão.';
+  }
+}
+
+function avisoGravacao(r) {
+  if (r.status === 'ok') return ['Anotação enviada ao SharePoint', 'success'];
+  return ['Anotação salva neste PC — sobe ao SharePoint no próximo sincronismo', ''];
+}
+
+async function salvarObs() {
+  if (!state.obsAberta) return;
+  const campo = document.getElementById('obs-texto');
+  const texto = campo.value.trim();
+  if (!texto) { toast('Escreva a anotação antes de salvar', 'error'); return; }
+  const { acr, mes } = state.obsAberta;
+  const r = await call(() => api().anotacao_salvar(acr, mes, texto));
+  if (!r) return;               // o erro já virou toast; o texto digitado continua no campo
+  campo.value = '';
+  aplicarAnotacoes(r);
+  toast(...avisoGravacao(r));
+}
+
+async function excluirObs(eventoId) {
+  state.obsConfirmar = null;
+  const r = await call(() => api().anotacao_excluir(eventoId));
+  if (!r) { renderObs(); return; }
+  aplicarAnotacoes(r);
+  toast(...avisoGravacao(r));
+}
+
 // --- Em aberto - Usinas ---
 // Vencidas e "vence ≤2d" de todos os meses da janela. Mesmas regras dos chips homônimos de
 // Faturas (FATURA_CHIPS): a diferença é só o recorte — aqui não é por mês de chegada.
 const EM_ABERTO_CHIPS = [
   { key: 'all',        label: 'Todas',     pred: () => true },
   { key: 'vencidas',   label: 'Vencidas',  pred: f => f['Situação Prazo'] === 'Vencida' },
-  { key: 'vence_logo', label: 'Vence ≤2d', pred: f => !!f['Vence Logo'] }
+  { key: 'vence_logo', label: 'Vence ≤2d', pred: f => !!f['Vence Logo'] },
+  { key: 'obs',        label: 'Com obs',   pred: f => notasDe(f).length > 0 }
 ];
 const emAbertoPred = key => EM_ABERTO_CHIPS.find(c => c.key === key).pred;
 
@@ -1216,7 +1384,8 @@ function emAbertoCols() {
     },
     { key: 'Valor Fatura', label: 'Valor Fatura', render: v => v == null ? '—' : brl(v) },
     f['Valor Oracle'],
-    f['Fatura ID']
+    f['Fatura ID'],
+    f['Obs']
   ];
 }
 
@@ -1268,6 +1437,7 @@ async function loadEmAberto() {
   if (!await fetchEmAberto()) return;
   applyEmAbertoFilters();
   fetchLastUpdate();
+  ensureAnotacoes();
 }
 
 function exportarEmAberto() {
@@ -1287,7 +1457,8 @@ function exportarEmAberto() {
     'Total Fatura': f['Total Fatura'],
     'Valor Oracle': f['Valor Oracle'],
     'Divergência Valor': f['Divergência Valor'],
-    'Fatura ID': f['Fatura ID']
+    'Fatura ID': f['Fatura ID'],
+    'Observações': obsParaExcel(f)
   }));
   const fmt = iso => iso ? new Date(iso).toLocaleString('pt-BR') : 'sem carga';
   const chip = EM_ABERTO_CHIPS.find(c => c.key === state.emAbertoChip) || EM_ABERTO_CHIPS[0];
@@ -1301,6 +1472,7 @@ function exportarEmAberto() {
     ['Linhas da janela (sem filtro)', state.emAberto.length],
     ['Filtro rápido (chip)', chip.label],
     ['Busca', busca || '(vazia)'],
+    ['Anotações sincronizadas com o SharePoint em', state.anotStatus.sincronizado_em ? fmt(state.anotStatus.sincronizado_em) : 'não sincronizadas'],
   ];
   exportar(linhas, `em_aberto_${hojeStr()}.xlsx`, 'faturas em aberto', info);
 }
@@ -1386,7 +1558,9 @@ function exportarFaturas() {
     'Total Fatura': f['Total Fatura'],
     // valor da MESMA nota no Oracle + a diferença contra o FattureWeb
     'Valor Oracle': f['Valor Oracle'],
-    'Divergência Valor': f['Divergência Valor']
+    'Divergência Valor': f['Divergência Valor'],
+    // anotações da equipe (compartilhadas pelo SharePoint) — coluna nova entra no fim
+    'Observações': obsParaExcel(f)
   }));
   exportar(linhas, `faturas_${hojeStr()}.xlsx`, 'faturas', infoExportFaturas());
 }
@@ -1415,6 +1589,8 @@ function infoExportFaturas() {
     ['Filtro Status', sel('filter-status')],
     ['Filtro Pago', sel('filter-pago')],
     ['Filtro Prazo', sel('filter-prazo')],
+    // "por que a anotação X não aparece?" — anotação de outra pessoa só entra depois do sincronismo
+    ['Anotações sincronizadas com o SharePoint em', state.anotStatus.sincronizado_em ? fmt(state.anotStatus.sincronizado_em) : 'não sincronizadas'],
   ];
 }
 
@@ -1502,8 +1678,14 @@ async function refreshData() {
   await call(() => api().carregar_faturas(m.ano, m.mes, true));
   state.mesesDisponiveis = [];  // base pode ter meses novos → recomputa o seletor
   await fetchLastUpdate();
+  // As anotações são compartilhadas pelo SharePoint: Atualizar também traz as que outras pessoas
+  // escreveram (e sobe as pendentes deste PC). Antes do switchView, para a tabela já sair com elas.
+  showLoading(true);
+  try { await sincronizarAnotacoes(); } finally { showLoading(false); }
   switchView(active);
-  toast('Dados atualizados', 'success');
+  const semSync = state.anotStatus.avisos.length > 0;
+  toast(semSync ? 'Dados atualizados — as anotações não sincronizaram (abra uma anotação para ver o aviso)'
+                : 'Dados e anotações atualizados', semSync ? 'error' : 'success');
 }
 
 function setAutoRefresh(on) {
@@ -1619,7 +1801,27 @@ function init() {
     document.getElementById('btn-qi-enviar').onclick = qiPedirEnvio;
     document.getElementById('qi-modal-cancelar').onclick = qiFecharModal;
     document.getElementById('qi-modal-ok').onclick = qiConfirmarEnvio;
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') qiFecharModal(); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      qiFecharModal();
+      // Esc não descarta uma anotação que a pessoa está digitando
+      if (!document.getElementById('obs-texto').value.trim()) fecharObs();
+    });
+
+    // Anotações por fatura: a tabela é re-renderizada a cada filtro/sync, então delegação
+    document.addEventListener('click', e => {
+      const c = e.target.closest('[data-obs-acr]');
+      if (c) { abrirObs(c.dataset.obsAcr, c.dataset.obsMes); return; }
+      const del = e.target.closest('[data-obs-del]');
+      if (del) { state.obsConfirmar = del.dataset.obsDel; renderObs(); return; }
+      if (e.target.closest('[data-obs-del-nao]')) { state.obsConfirmar = null; renderObs(); return; }
+      const sim = e.target.closest('[data-obs-del-sim]');
+      if (sim) excluirObs(sim.dataset.obsDelSim);
+    });
+    document.getElementById('obs-fechar').onclick = fecharObs;
+    document.getElementById('obs-salvar').onclick = salvarObs;
+    // Ctrl+Enter salva (a anotação pode ter várias linhas, então Enter sozinho quebra linha)
+    document.getElementById('obs-texto').onkeydown = e => { if (e.key === 'Enter' && e.ctrlKey) salvarObs(); };
     // checkbox da tabela: a tabela é re-renderizada a cada filtro, então delegação
     document.addEventListener('change', e => {
       const chk = e.target.closest('input[data-qi-sel]');

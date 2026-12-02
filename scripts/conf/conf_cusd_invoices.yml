@@ -83,6 +83,12 @@ model_parameters:
   log_quick_invoices:
     pasta_shp: "OMG/03 - Backoffice/13 - Geração Distribuída/log_quickinvoices"
 
+  # Anotações por fatura do monitor de NFF (monitor_nff_app/anotacoes.py): um JSON por evento, no mesmo
+  # princípio do log acima, mas em pasta PRÓPRIA — o log do KPI baixa todo .json da dele, então os
+  # formatos não podem se misturar. Mesmo drive de input_files.shp.
+  anotacoes_monitor_nff:
+    pasta_shp: "OMG/03 - Backoffice/13 - Geração Distribuída/monitor_nff_anotacoes"
+
   input_files:
     shp:
       drive_id: b!njzzOBmN2E-qGav4ADm6t7FbPjsoMwtPv5nwnDr7ikwHcuavd4_cQ6taAKNI-lNp

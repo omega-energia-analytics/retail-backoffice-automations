@@ -28,6 +28,9 @@ DEFAULTS = {
     # planilha de contratos dos parceiros (aba Controle_Emissão). Default aponta
     # pro arquivo no repo; a UI permite trocar e persiste a escolha.
     "arquivo_contratos": os.path.join(REPO_JOBS, "faturamento_parceiros", "contratos completos.xlsx"),
+    # onde as anotações por fatura ficam neste PC antes de subir ao SharePoint (ver anotacoes.py).
+    # Subpastas: pendentes/ (ainda não subiu) e enviados/ (já no SharePoint, também serve de cache).
+    "pasta_anotacoes": os.path.join(BASE_DEFAULT, "anotacoes_monitor_nff"),
 }
 
 # nome da env var por chave: arquivo_excel -> MONITOR_NFF_ARQUIVO_EXCEL

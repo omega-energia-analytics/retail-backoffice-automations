@@ -229,6 +229,21 @@
     </div>
   </div>
 
+  <!-- Anotações por fatura: compartilhadas pelo SharePoint (anotacoes.py) -->
+  <div id="obs-modal" class="modal hidden">
+    <div class="modal-box obs-box">
+      <h2 id="obs-titulo">Anotações</h2>
+      <div id="obs-lista"></div>
+      <textarea id="obs-texto" maxlength="1000"
+        placeholder="Nova anotação (ex.: liguei na distribuidora, prometeram a 2ª via para quarta)"></textarea>
+      <p class="muted obs-status" id="obs-status">—</p>
+      <div class="modal-actions">
+        <button id="obs-fechar" class="secondary">Fechar</button>
+        <button id="obs-salvar" class="primary">💾 Salvar anotação</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast"></div>
   <div id="loading" class="hidden"><div class="spinner"></div></div>
 

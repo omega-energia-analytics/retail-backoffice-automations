@@ -13,6 +13,7 @@ import monitor
 import config
 import parceiros
 import resumo
+import anotacoes
 
 class Api:
     def __init__(self):
@@ -25,6 +26,8 @@ class Api:
         self._cache_parceiros = None
         # Quick Invoices Usinas: criado na 1ª vez que a tela é usada (ver _qi)
         self._quick_invoices = None
+        # Anotações por fatura (SharePoint compartilhado): criado na 1ª vez que são usadas (ver _anot)
+        self._anotacoes = None
         db.init_db()
         # "O que mudou desde a última abertura": a visita anterior é lida UMA vez, aqui, antes
         # de qualquer carga desta sessão a sobrescrever (ver _registrar_visita). Fica fixa a
@@ -346,6 +349,40 @@ class Api:
             print(f"[api] ERRO em qi_enviar: {e}", flush=True)
             traceback.print_exc()
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # --- Anotações por fatura (compartilhadas pelo SharePoint) ---
+    def _anot(self):
+        """Serviço de anotações, criado na 1ª vez. A pasta do SharePoint vem do conf (mesmo
+        arquivo do Quick Invoices); sem rede o serviço segue só com o disco deste PC."""
+        if self._anotacoes is None:
+            self._anotacoes = anotacoes.AnotacoesService(get_conf=monitor._get_conf)
+        return self._anotacoes
+
+    def _anot_chamar(self, nome, fn, *args):
+        import traceback
+        try:
+            return {"ok": True, "data": fn(*args)}
+        except anotacoes.AnotacaoInvalida as e:     # entrada ruim: mensagem direta, sem stack
+            return {"ok": False, "error": str(e)}
+        except Exception as e:
+            print(f"[api] ERRO em {nome}: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def anotacoes_listar(self):
+        """Anotações que já estão neste PC (instantâneo, sem rede). A tela abre com isso e
+        chama anotacoes_sincronizar em seguida."""
+        return self._anot_chamar("anotacoes_listar", lambda: self._anot().listar())
+
+    def anotacoes_sincronizar(self):
+        """Sobe as pendentes e baixa as novas do SharePoint. Falha de rede vem como aviso."""
+        return self._anot_chamar("anotacoes_sincronizar", lambda: self._anot().sincronizar())
+
+    def anotacao_salvar(self, acronimo, mes_painel, texto):
+        return self._anot_chamar("anotacao_salvar", lambda: self._anot().salvar(acronimo, mes_painel, texto))
+
+    def anotacao_excluir(self, evento_id):
+        return self._anot_chamar("anotacao_excluir", lambda: self._anot().excluir(evento_id))
 
     # --- Faturas Parceiro ---
     def _parceiros(self, force_refresh=False):

@@ -27,7 +27,7 @@ def ler_sql():
 
 
 def nome_fonte(sql=None):
-    """Objeto lido pelo app ('RETAIL_DEV.BACKOFFICE.V_MONITOR_FATURAS'), tirado do próprio .sql.
+    """Objeto lido pelo app ('RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS'), tirado do próprio .sql.
 
     A barra lateral mostra isso: quem olha o painel precisa saber se está vendo DEV ou PROD,
     e o .sql é a única fonte da verdade desse nome (trocar de banco é editar só ele)."""

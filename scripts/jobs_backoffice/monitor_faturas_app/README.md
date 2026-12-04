@@ -113,8 +113,8 @@ de um jeito (`indicadores.agregar`):
 
 ## Pendências
 
-- **A view está em DEV** (`RETAIL_DEV.BACKOFFICE`). Ao promover, trocar o `FROM` do
-  `scripts/sql/stg_monitor_faturas.sql` para `RETAIL_PROD`. A Eli precisa de acesso de leitura ao objeto
-  e a um warehouse.
+- **Acesso da Eli**: leitura na `RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS` e uso de um warehouse. O app
+  lê PROD desde 04/12/2026 (antes, `RETAIL_DEV`); trocar de banco é editar só o `FROM` do
+  `scripts/sql/stg_monitor_faturas.sql`.
 - **Ticket médio**, quando ganhar regra, precisa também da regra do total (provavelmente Σ valor ÷ Σ
   quantidade, e para isso a view teria que publicar as duas partes).

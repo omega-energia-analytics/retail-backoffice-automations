@@ -9,8 +9,8 @@
 -- em vez de virar um card vazio. Coluna nova na view não aparece no app até entrar aqui E no
 -- catálogo (o teste test_catalogo_cobre_a_sql confere as duas pontas).
 --
--- Publicada em DEV em 04/12/2026. Ao promover, trocar para RETAIL_PROD (a barra lateral do app
--- mostra de qual banco está lendo).
+-- [04/12/2026] Trocado de RETAIL_DEV para RETAIL_PROD: a view foi promovida no mesmo dia em que
+-- nasceu em DEV. A barra lateral do app mostra de qual banco está lendo (selo DEV/PROD).
 SELECT
     MES_REFERENCIA,
     DISTRIBUIDORA,
@@ -37,4 +37,4 @@ SELECT
     VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO,
     KWH_ENERGIA_INJETADA,
     KWH_ENERGIA_DISPONIVEL
-FROM RETAIL_DEV.BACKOFFICE.V_MONITOR_FATURAS
+FROM RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS

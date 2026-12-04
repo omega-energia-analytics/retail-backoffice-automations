@@ -258,5 +258,5 @@ def test_toda_coluna_aparece_em_algum_card():
 
 
 def test_fonte_e_lida_do_proprio_sql():
-    assert fonte.nome_fonte() == 'RETAIL_DEV.BACKOFFICE.V_MONITOR_FATURAS'
+    assert fonte.nome_fonte() == 'RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS'
     assert fonte.nome_fonte('-- FROM x.y.z\nselect 1 from retail_prod.backoffice.v') == 'RETAIL_PROD.BACKOFFICE.V'

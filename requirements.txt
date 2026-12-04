@@ -25,7 +25,7 @@ pdfplumber              # extrator_livia.py, utils_ingestion.py
 PyMuPDF                 # jobs_adhoc/7_extracao_nff_aegea.py (import fitz)
 
 # App desktop
-pywebview               # monitor_nff_app
+pywebview               # monitor_nff_app e monitor_faturas_app
 
 # Testes
 pytest

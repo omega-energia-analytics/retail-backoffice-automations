@@ -15,6 +15,7 @@ corrigir e evoluir.
 | Automação | O que resolve | Onde | Doc |
 | --- | --- | --- | --- |
 | **Monitor NFF** (app desktop) | Por usina e por mês: a fatura CUSD chegou? no prazo? foi paga? Inclui a tela **QuickInvoices Usinas** (ver abaixo) | `scripts/jobs_backoffice/monitor_nff_app/` | [README](scripts/jobs_backoffice/monitor_nff_app/README.md) |
+| **Monitor de Faturas** (app desktop) | Por mês e distribuidora (uma, várias ou todas): pagamento das faturas da distribuidora (no prazo, pendente, multa), faturamento e recebimento Serena, compensação e energia injetada. Telas Visão geral (com "Copiar resumo" para o Teams), Por distribuidora, Evolução e Detalhe (a Eli escolhe os indicadores), todas com export para Excel. Feito com a Eli; lê a view dbt `V_MONITOR_FATURAS` | `scripts/jobs_backoffice/monitor_faturas_app/` | [README](scripts/jobs_backoffice/monitor_faturas_app/README.md) |
 | **NFF de parceiros** | Preenche a planilha ADFDI do Oracle com as NFFs de Débito dos contratos de parceiros | `scripts/jobs_backoffice/faturamento_parceiros/` | [README](scripts/jobs_backoffice/faturamento_parceiros/README.md) |
 | **Quick Invoices CUSD** | Preenche a planilha ADFDI com as NFFs CUSD das usinas (respeitando a lista de bloqueio). Dois jeitos de rodar: o notebook `scripts/notebooks/nb_quick_invoices.ipynb` ou a tela **⚡ QuickInvoices Usinas** do Monitor NFF | `scripts/app/create_quick_invoices.py` | header do arquivo + [`conf`](scripts/conf/conf_cusd_invoices.yml) + [seção no README do monitor](scripts/jobs_backoffice/monitor_nff_app/README.md#quickinvoices-usinas-o-notebook-dentro-do-monitor-em-dois-passos) |
 | **HistRateio** | Consolida o rateio do mês de uma distribuidora no histórico, com acrônimo e CC | `scripts/jobs_backoffice/monit_hist_usina.py` | [MONIT_HIST_USINA.md](scripts/jobs_backoffice/MONIT_HIST_USINA.md) |
@@ -146,7 +147,17 @@ Depois é só rodar o arquivo:
 
 ```powershell
 python scripts\jobs_backoffice\monitor_nff_app\main.py
+python scripts\jobs_backoffice\monitor_faturas_app\main.py
 python scripts\jobs_backoffice\faturamento_parceiros\gera_nff_parceiros.py
+```
+
+**Warehouse do Snowflake.** O `SF_WAREHOUSE` do `.env` costuma ter fila a partir do meio-dia. No
+Monitor de Faturas dá para trocar só o warehouse do app, sem mexer no `.env` (os outros jobs usam
+o `SF_WAREHOUSE`):
+
+```powershell
+$env:MONITOR_FATURAS_WAREHOUSE = "SERENA_WH_XS"   # vale só para este terminal
+python scripts\jobs_backoffice\monitor_faturas_app\main.py
 ```
 
 Muitos scripts têm um **bloco de configuração no topo** (mês de referência, distribuidora, pasta de
@@ -158,6 +169,7 @@ Os caminhos já partem da sua home; se algum não bater, veja [Caminhos locais](
 ```powershell
 python -m pytest scripts\jobs_backoffice\tests -v
 python -m pytest scripts\jobs_backoffice\monitor_nff_app\tests -v
+python -m pytest scripts\jobs_backoffice\monitor_faturas_app\tests -v
 ```
 
 Os testes não acessam Snowflake, Graph nem os seus arquivos reais. Rodam offline.

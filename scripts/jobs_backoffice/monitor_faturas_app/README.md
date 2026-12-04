@@ -26,14 +26,18 @@ cd scripts\jobs_backoffice\monitor_faturas_app
 
 | Tela | O que responde |
 |---|---|
-| **Visão geral** | Um card por indicador, em 6 grupos: valor do mês, variação contra o mês anterior e minilinha dos últimos 12 meses. Clicar no card abre a Evolução dele. O Excel leva um indicador por linha, com o mês anterior e a variação. |
+| **Visão geral** | Um card por indicador, em 6 grupos: valor do mês, variação contra o mês anterior e minilinha dos últimos 12 meses. Clicar no card abre a Evolução dele. O Excel leva um indicador por linha, com o mês anterior e a variação. **Copiar resumo** põe na área de transferência um texto para colar no Teams: um card por linha, com a variação e, com 2 ou mais distribuidoras no recorte, "as que mais pedem atenção" (menor % no prazo, maior pendente, mais não capturadas, mais cadastro divergente, menor base faturada). |
 | **Por distribuidora** | O mês escolhido, uma linha por distribuidora + **Total**. Clicar numa linha abre a Visão geral dela. O Excel leva todas as colunas. |
 | **Evolução** | Um indicador mês a mês (12, 24 meses ou tudo), com tabela embaixo. Com uma distribuidora escolhida e indicador em %, mostra também a linha de todas as distribuidoras para comparar. |
 | **Detalhe** | Pedido da Eli (04/12/2026): os indicadores da Visão geral numa tabela, escolhendo **quais colunas** aparecem (lista agrupada como os cards, com busca, Todos, Principais e Limpar) e **quais linhas**: *Por distribuidora* (o mês + Total) ou *Mês a mês* (12, 24 meses ou tudo, da distribuidora escolhida ou de todas; sem total, porque somar meses contaria a mesma UC uma vez por mês). O Excel leva exatamente o que está na tela, na ordem da tela. |
 
-Os dois filtros (mês e distribuidora) ficam numa linha só, no topo, e valem para todas as telas. Nas telas
-que mostram todas as distribuidoras (Por distribuidora e Detalhe nesse modo), o filtro de distribuidora
-fica desligado e só destaca a linha.
+Os dois filtros (mês e distribuidora) ficam numa linha só, no topo, e valem para todas as telas. O de
+distribuidora aceita **uma, várias ou todas** (nenhuma marcada = todas). As escolhidas se juntam pelas
+mesmas regras do total. Marcar é rascunho e só vale ao Aplicar, com Enter ou ao clicar fora (Esc
+cancela), para trocar três distribuidoras recalcular a tela uma vez só. "só esta" aplica uma na hora.
+Se uma escolhida não tem linha no mês, o aviso do topo, o resumo e o Excel dizem qual ficou fora do
+total. Nas telas que mostram todas as distribuidoras (Por distribuidora e Detalhe nesse modo), o filtro
+fica desligado e as escolhidas aparecem destacadas.
 
 A escolha do Detalhe (indicadores, modo e período) fica gravada em
 `%LOCALAPPDATA%\MonitorFaturas\preferencias.json` e volta na próxima abertura. O WebView roda em modo
@@ -46,6 +50,7 @@ main.py        → sobe a janela pywebview e injeta a Api como js_api
 api.py         → classe Api: cada método devolve {"ok", "data"|"error"}; guarda o CACHE da view
 fonte.py       → a única parte de rede: conecta e lê a view (scripts/sql/stg_monitor_faturas.sql)
 indicadores.py → pandas puro: catálogo (colunas, grupos, cards) e as regras de junção. Testável sem Snowflake.
+resumo.py      → texto do "Copiar resumo", montado com as mesmas funções dos cards (texto e card não discordam)
 preferencias.py→ JSON das escolhas da tela no perfil do usuário (ler nunca falha)
 ui/            → HTML/CSS/JS sem framework, sem build, sem CDN (gráficos em SVG à mão)
 ```
@@ -113,5 +118,3 @@ de um jeito (`indicadores.agregar`):
   e a um warehouse.
 - **Ticket médio**, quando ganhar regra, precisa também da regra do total (provavelmente Σ valor ÷ Σ
   quantidade, e para isso a view teria que publicar as duas partes).
-- Ideias para depois, com a Eli usando: "copiar resumo" para o Teams (como no NFF) e seleção de mais de
-  uma distribuidora (a `Api` já aceita lista).

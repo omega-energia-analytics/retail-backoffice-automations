@@ -27,8 +27,25 @@
       <label for="sel-mes">Mês de referência</label>
       <select id="sel-mes" title="Mês de competência da fatura (não é a data de pagamento)"></select>
       <span id="tag-mes" class="tag hidden"></span>
-      <label for="sel-dist">Distribuidora</label>
-      <select id="sel-dist"></select>
+      <label for="btn-dist">Distribuidora</label>
+      <!-- Seleção múltipla: nenhuma marcada = todas. Marcar é rascunho; vale ao Aplicar ou clicar fora (Esc cancela). -->
+      <div class="multi" id="dist-multi">
+        <button type="button" id="btn-dist" class="multi-btn" aria-haspopup="true" aria-expanded="false" aria-controls="dist-pop">
+          <span id="dist-rotulo">Todas</span><span class="multi-seta" aria-hidden="true">▾</span>
+        </button>
+        <div id="dist-pop" class="multi-pop hidden" role="group" aria-label="Escolher distribuidoras">
+          <input id="dist-busca" type="search" placeholder="Buscar distribuidora…" autocomplete="off" aria-label="Buscar distribuidora">
+          <div class="multi-acoes">
+            <span id="dist-conta" aria-live="polite">Todas</span>
+            <button type="button" class="link" id="dist-todas" title="Desmarca todas: o painel volta a juntar todas as distribuidoras">Todas</button>
+          </div>
+          <div id="dist-lista" class="multi-lista"></div>
+          <div class="multi-rodape">
+            <button type="button" class="secondary" id="dist-cancelar">Cancelar</button>
+            <button type="button" class="primary" id="dist-aplicar">Aplicar</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div id="aviso" class="banner hidden"></div>
 
@@ -36,7 +53,10 @@
     <section id="view-geral" class="view active">
       <div class="titulo-linha">
         <h1 id="geral-titulo">Visão geral</h1>
-        <button id="btn-export-geral" class="secondary" title="Todos os indicadores do mês e do recorte, com o mês anterior e a variação"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+        <div class="acoes">
+          <button id="btn-copiar-resumo" class="secondary" title="Copia um resumo em texto do mês e do recorte, pronto para colar no Teams"><span class="ico" data-icone="copiar"></span>Copiar resumo</button>
+          <button id="btn-export-geral" class="secondary" title="Todos os indicadores do mês e do recorte, com o mês anterior e a variação"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+        </div>
       </div>
       <p class="muted" id="geral-sub">—</p>
       <div id="grupos"></div>

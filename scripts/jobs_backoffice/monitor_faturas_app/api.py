@@ -15,6 +15,7 @@ from openpyxl.utils import get_column_letter
 import fonte
 import indicadores
 import preferencias
+import resumo
 
 
 def _resposta(nome, fn):
@@ -77,6 +78,11 @@ class Api:
     def mes_a_mes(self, distribuidoras=None, ate_mes=None, n_meses=12):
         return _resposta('mes_a_mes', lambda: indicadores.mes_a_mes(
             self._base(), distribuidoras, ate_mes, n_meses))
+
+    def resumo_texto(self, mes, distribuidoras=None):
+        """Texto do "Copiar resumo" (Visão geral) para colar no Teams. Só lê o cache."""
+        return _resposta('resumo_texto', lambda: resumo.texto_resumo(
+            self._base(), mes, distribuidoras, base_em=self._carregado_em))
 
     # --- preferências (não dependem da base: respondem mesmo sem Snowflake) ---
     def preferencias(self):

@@ -352,6 +352,7 @@ def painel(df, mes, distribuidoras=None, hoje=None, n_serie=12):
     atual = por_mes.get(mes) or agregar(rec.iloc[0:0])
     anterior = por_mes.get(ant)
     corrente = _corrente(hoje)
+    no_mes = set(rec.loc[rec['MES'] == mes, 'DISTRIBUIDORA'])
     return {
         'mes': mes,
         'rotulo': rotulo_mes(mes),
@@ -362,6 +363,8 @@ def painel(df, mes, distribuidoras=None, hoje=None, n_serie=12):
         # 0 = a distribuidora escolhida não tem linha neste mês (a tela explica, em vez de
         # mostrar uma fileira de traços sem motivo).
         'linhas_no_mes': int((rec['MES'] == mes).sum()),
+        # Escolhidas sem linha no mês: o total junta só as outras, e a tela diz quais ficaram de fora.
+        'distribuidoras_sem_linha': [d for d in _lista(distribuidoras) if d not in no_mes],
         'valores': atual,
         'anteriores': anterior,
         'variacao': {c: variacao(c, atual[c], anterior[c] if anterior else None) for c in COLUNAS},

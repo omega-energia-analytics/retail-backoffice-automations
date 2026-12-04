@@ -10,7 +10,8 @@ const state = {
   meses: [],              // [{mes:'AAAA-MM', rotulo, situacao}] mais recente primeiro
   distribuidoras: [],
   mes: null,              // filtro global: mês de referência
-  dist: '',               // filtro global: '' = todas
+  dists: [],              // filtro global: distribuidoras escolhidas; [] = todas
+  distRascunho: null,     // Set enquanto a lista de distribuidoras está aberta (vale ao Aplicar)
   view: 'geral',
   carregadoEm: null,
   fonte: '',
@@ -71,6 +72,7 @@ const ICONES = {
   atualizar: '<path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1l2.6 2.6"/><path d="M20.5 3.5v5h-5"/>',
   baixar: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4.5 20.5h15"/>',
   filtro: '<path d="M3.5 5h17l-6.5 8v5.5l-4 2V13z"/>',
+  copiar: '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
 };
 function icone(nome) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" ` +
@@ -123,8 +125,16 @@ function fmtEixo(v, unidade, compactar) {
 const mesInfo = mes => state.meses.find(m => m.mes === mes) || { mes, rotulo: mes, situacao: 'passado' };
 const mesExtenso = mes => `${MESES_NOMES[+mes.slice(5, 7) - 1]}/${mes.slice(0, 4)}`;
 const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
-const recorteTxt = () => state.dist || 'Todas as distribuidoras';
-const distArgs = () => (state.dist ? [state.dist] : []);
+// Recorte em texto curto (títulos, nome da série, nome do arquivo): muitas distribuidoras viram
+// contagem. O Excel (aba Info) leva sempre a lista completa (recorteCompleto).
+function recorteTxt() {
+  const d = state.dists;
+  if (!d.length) return 'Todas as distribuidoras';
+  const junto = d.join(', ');
+  return d.length <= 3 && junto.length <= 40 ? junto : `${d.length} distribuidoras`;
+}
+const recorteCompleto = () => (state.dists.length ? state.dists.join(', ') : 'Todas as distribuidoras');
+const distArgs = () => [...state.dists];
 function dataHora(iso) {
   const d = new Date(iso);
   return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -173,7 +183,7 @@ async function carregarBase(force) {
     carregadoEm: d.carregado_em, fonte: d.fonte,
   });
   if (!state.mes || !state.meses.some(m => m.mes === state.mes)) state.mes = d.mes_padrao;
-  if (state.dist && !state.distribuidoras.includes(state.dist)) state.dist = '';
+  state.dists = state.dists.filter(d => state.distribuidoras.includes(d));   // sumiu da base: sai do filtro
   await lerPreferencias();
   montarFiltros();
   montarRodape();
@@ -195,8 +205,7 @@ function montarFiltros() {
     const tag = m.situacao === 'passado' ? '' : ` · ${m.situacao}`;
     return `<option value="${m.mes}"${m.mes === state.mes ? ' selected' : ''}>${esc(m.rotulo + tag)}</option>`;
   }).join('');
-  $('sel-dist').innerHTML = `<option value="">Todas</option>` + state.distribuidoras.map(d =>
-    `<option value="${esc(d)}"${d === state.dist ? ' selected' : ''}>${esc(d)}</option>`).join('');
+  definirDists(state.dists);
   atualizarTagMes();
 }
 
@@ -207,8 +216,58 @@ function atualizarTagMes() {
   tag.textContent = s;
   // Por distribuidora (e o Detalhe nesse modo) mostram todas: o filtro só destaca a linha.
   const todas = state.view === 'distribuidoras' || (state.view === 'detalhe' && state.detModo === 'distribuidora');
-  $('sel-dist').disabled = todas;
-  $('sel-dist').title = todas ? 'Esta tela mostra todas as distribuidoras' : '';
+  if (todas) fecharDist(false);
+  $('btn-dist').disabled = todas;
+  $('btn-dist').title = todas ? 'Esta tela mostra todas as distribuidoras (as escolhidas ficam destacadas)'
+    : (state.dists.length > 1 ? state.dists.join(', ') : '');
+}
+
+// ---------------------------------------------------------------- filtro de distribuidoras
+// Lista com checkbox: marcar é rascunho e só vale ao Aplicar, Enter ou clique fora (Esc e
+// Cancelar descartam). Assim trocar 3 distribuidoras recalcula a tela uma vez, não três.
+// "só esta" aplica uma distribuidora na hora, que é o uso mais comum.
+function definirDists(lista) {
+  state.dists = lista;
+  const d = lista, junto = d.join(', ');
+  $('dist-rotulo').textContent = !d.length ? 'Todas' : d.length === 1 ? d[0]
+    : junto.length <= 26 ? junto : `${d.length} distribuidoras`;
+}
+
+function abrirDist() {
+  state.distRascunho = new Set(state.dists);
+  $('dist-busca').value = '';
+  montarListaDist();
+  $('dist-pop').classList.remove('hidden');
+  $('btn-dist').setAttribute('aria-expanded', 'true');
+  $('dist-busca').focus();
+}
+
+function fecharDist(aplicar) {
+  if (!state.distRascunho) return;
+  const novo = state.distribuidoras.filter(d => state.distRascunho.has(d));   // ordem da lista
+  state.distRascunho = null;
+  $('dist-pop').classList.add('hidden');
+  $('btn-dist').setAttribute('aria-expanded', 'false');
+  if (aplicar && novo.join('|') !== state.dists.join('|')) {
+    definirDists(novo);
+    renderView();
+  }
+}
+
+function montarListaDist() {
+  const termo = $('dist-busca').value.trim(), busca = normalizar(termo);
+  const vis = state.distribuidoras.filter(d => !busca || normalizar(d).includes(busca));
+  $('dist-lista').innerHTML = vis.map(d =>
+    `<div class="multi-item"><label><input type="checkbox" value="${esc(d)}"${state.distRascunho.has(d) ? ' checked' : ''}>` +
+    `<span>${esc(d)}</span></label>` +
+    `<button type="button" class="link so" data-so="${esc(d)}" title="Ver só ${esc(d)}">só esta</button></div>`).join('') ||
+    `<p class="seletor-vazio">Nenhuma distribuidora com “${esc(termo)}”.</p>`;
+  contarDist();
+}
+
+function contarDist() {
+  const n = state.distRascunho.size;
+  $('dist-conta').textContent = n ? `${n} de ${state.distribuidoras.length} marcadas` : 'Nenhuma marcada = todas';
 }
 
 function montarRodape() {
@@ -231,8 +290,13 @@ function atualizarAviso() {
     msgs.push(`<strong>${capital(mesExtenso(state.mes))} é um mês futuro</strong>: o SIGMA já cria as ordens como
       "aguardando fatura", então aparecem UCs e faturas não capturadas e quase nada pago.`);
   }
-  if (state.view === 'geral' && state.painel && state.painel.linhas_no_mes === 0 && state.dist) {
-    msgs.push(`<strong>${esc(state.dist)}</strong> não tem linha na view em ${esc(mesExtenso(state.mes))}.`);
+  const p = state.painel, sem = (p && p.distribuidoras_sem_linha) || [];
+  if (state.view === 'geral' && sem.length) {
+    const mes = esc(mesExtenso(state.mes));
+    msgs.push(p.linhas_no_mes === 0
+      ? (sem.length === 1 ? `<strong>${esc(sem[0])}</strong> não tem linha na view em ${mes}.`
+                          : `Nenhuma das distribuidoras escolhidas tem linha na view em ${mes}.`)
+      : `Sem linha na view em ${mes}, então fora do total: <strong>${sem.map(esc).join(', ')}</strong>.`);
   }
   $('aviso').innerHTML = msgs.join('<br>');
   $('aviso').classList.toggle('hidden', !msgs.length);
@@ -394,7 +458,7 @@ function renderTabelaDist() {
     COLS_DIST.map(c => `<th class="num" data-sort="${c}" title="${esc(COL(c).ajuda)}">${esc(COL(c).rotulo)}${ind(c)}</th>`).join('') +
     `</tr></thead>`;
   const body = linhas.map(l =>
-    `<tr data-dist="${esc(l.DISTRIBUIDORA)}" class="${l.DISTRIBUIDORA === state.dist ? 'selecionada' : ''}" title="Abrir a visão geral de ${esc(l.DISTRIBUIDORA)}">` +
+    `<tr data-dist="${esc(l.DISTRIBUIDORA)}" class="${state.dists.includes(l.DISTRIBUIDORA) ? 'selecionada' : ''}" title="Abrir a visão geral de ${esc(l.DISTRIBUIDORA)}">` +
     `<td>${esc(l.DISTRIBUIDORA)}</td>${COLS_DIST.map(c => celula(c, l[c])).join('')}</tr>`).join('');
   const foot = `<tfoot><tr><td>Total</td>${COLS_DIST.map(c => celula(c, d.total[c])).join('')}</tr></tfoot>`;
   $('tbl-dist').innerHTML = head + `<tbody>${body}</tbody>` + foot;
@@ -404,8 +468,7 @@ function renderTabelaDist() {
     renderTabelaDist();
   });
   $('tbl-dist').querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => {
-    state.dist = tr.dataset.dist;
-    $('sel-dist').value = state.dist;
+    definirDists([tr.dataset.dist]);
     irPara('geral');
   });
 }
@@ -736,7 +799,7 @@ function renderDetalhe() {
   const ind = k => (k === key ? `<span class="sort-ind">${asc ? '▲' : '▼'}</span>` : '');
   const rotulo = l => (porDist ? esc(l.DISTRIBUIDORA)
     : esc(l.ROTULO) + (l.SITUACAO !== 'passado' ? `<span class="tag ${l.SITUACAO.replace(' ', '-')}">${esc(l.SITUACAO)}</span>` : ''));
-  const destaque = l => (porDist ? l.DISTRIBUIDORA === state.dist : l.MES === state.mes);
+  const destaque = l => (porDist ? state.dists.includes(l.DISTRIBUIDORA) : l.MES === state.mes);
   const head = `<thead><tr><th data-sort="${chave}">${porDist ? 'Distribuidora' : 'Mês'}${ind(chave)}</th>` +
     cols.map(c => `<th class="num" data-sort="${c}" title="${esc(COL(c).ajuda)}">${esc(COL(c).rotulo)} ` +
       `<span class="th-un">${sufixo(COL(c).unidade)}</span>${ind(c)}</th>`).join('') + `</tr></thead>`;
@@ -791,7 +854,7 @@ async function exportarEvol() {
   });
   const janela = JANELAS.find(j => j.n === state.evolJanela);
   await exportar(linhas, `monitor_faturas_evolucao_${e.coluna.toLowerCase()}.xlsx`,
-    infoExport([['Indicador', meta.rotulo], ['Distribuidora', recorteTxt()], ['Período', janela ? janela.rotulo : '']]));
+    infoExport([['Indicador', meta.rotulo], ['Distribuidora', recorteCompleto()], ['Período', janela ? janela.rotulo : '']]));
 }
 
 // Visão geral: um indicador por linha (todos os dos cards, secundários inclusive), com o mês
@@ -812,7 +875,10 @@ async function exportarGeral() {
       Observação: m.reservada ? 'Reservada na view: ainda sem regra (em breve)' : '',
     };
   }));
-  const extra = [['Distribuidora', recorteTxt()], ['Comparação', `contra ${p.rotulo_anterior}`]];
+  const extra = [['Distribuidora', recorteCompleto()], ['Comparação', `contra ${p.rotulo_anterior}`]];
+  if (p.distribuidoras_sem_linha && p.distribuidoras_sem_linha.length) {
+    extra.push(['Sem linha no mês (fora do total)', p.distribuidoras_sem_linha.join(', ')]);
+  }
   if (p.situacao !== 'passado') {
     extra.push(['Atenção', `${p.rotulo} está ${p.situacao}: os números ainda vão mudar e a variação não diz se melhorou ou piorou.`]);
   }
@@ -826,7 +892,7 @@ async function exportarDetalhe() {
   const linha = (base, l) => { cols.forEach(c => { base[cabecalho(c)] = l[c]; }); return base; };
   const linhas = ordenar(d.linhas, state.sortDet).map(l => (porDist
     ? linha({ 'Mês de referência': d.rotulo, Distribuidora: l.DISTRIBUIDORA }, l)
-    : linha({ 'Mês de referência': l.ROTULO, 'Situação do mês': l.SITUACAO, Distribuidora: recorteTxt() }, l)));
+    : linha({ 'Mês de referência': l.ROTULO, 'Situação do mês': l.SITUACAO, Distribuidora: recorteCompleto() }, l)));
   if (porDist) linhas.push(linha({ 'Mês de referência': d.rotulo, Distribuidora: 'TOTAL' }, d.total));
   const nome = porDist
     ? `monitor_faturas_detalhe_${d.mes}_por_distribuidora.xlsx`
@@ -834,12 +900,45 @@ async function exportarDetalhe() {
   await exportar(linhas, nome, infoExport([
     ['Linhas', porDist ? `Por distribuidora: ${d.linhas.length} distribuidoras + total`
                        : `Mês a mês: ${d.linhas.length} meses (${periodoTxt()}), sem total`],
-    ['Distribuidora', porDist ? 'Todas (uma linha cada)' : recorteTxt()],
+    ['Distribuidora', porDist ? 'Todas (uma linha cada)' : recorteCompleto()],
     ['Indicadores', `${cols.length} de ${ordemCatalogo().length}: ${cols.map(c => COL(c).rotulo).join(', ')}`],
   ]));
 }
 
 const arquivoSeguro = s => normalizar(s).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+
+// ---------------------------------------------------------------- copiar resumo (Teams)
+// O texto é montado no backend (resumo.py) com as mesmas funções dos cards: texto e card não
+// podem discordar. Mesmo mês e mesmo recorte de distribuidoras da tela.
+async function copiarResumo() {
+  const texto = await chamar(() => api().resumo_texto(state.mes, distArgs()));
+  if (!texto) return;
+  const ok = await copiarTexto(texto);
+  toast(ok ? 'Resumo copiado: é só colar no Teams.' : 'Não deu para copiar o resumo.', ok ? '' : 'erro');
+}
+
+// Clipboard API com fallback (execCommand): no WebView a API nem sempre está liberada (igual ao NFF).
+async function copiarTexto(txt) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+      return true;
+    }
+  } catch (e) { /* cai no fallback */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
 
 async function exportar(linhas, nome, info) {
   const r = await chamar(() => api().exportar_excel(linhas, nome, info));
@@ -857,7 +956,32 @@ function ligarEventos() {
   document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => irPara(b.dataset.view));
   $('btn-refresh').onclick = () => carregarBase(true);
   $('sel-mes').onchange = ev => { state.mes = ev.target.value; renderView(); };
-  $('sel-dist').onchange = ev => { state.dist = ev.target.value; renderView(); };
+  // filtro de distribuidoras (seleção múltipla)
+  $('btn-dist').onclick = () => (state.distRascunho ? fecharDist(true) : abrirDist());
+  $('dist-busca').oninput = montarListaDist;
+  $('dist-busca').onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); fecharDist(true); } };
+  $('dist-lista').onchange = ev => {
+    const i = ev.target;
+    if (!i.value) return;
+    if (i.checked) state.distRascunho.add(i.value); else state.distRascunho.delete(i.value);
+    contarDist();
+  };
+  $('dist-lista').onclick = ev => {
+    const b = ev.target.closest('[data-so]');
+    if (!b) return;
+    state.distRascunho = new Set([b.dataset.so]);
+    fecharDist(true);
+  };
+  $('dist-todas').onclick = () => { state.distRascunho.clear(); montarListaDist(); };
+  $('dist-aplicar').onclick = () => fecharDist(true);
+  $('dist-cancelar').onclick = () => fecharDist(false);
+  document.addEventListener('pointerdown', ev => {
+    if (state.distRascunho && !$('dist-multi').contains(ev.target)) fecharDist(true);
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && state.distRascunho) { fecharDist(false); $('btn-dist').focus(); }
+  });
+  $('btn-copiar-resumo').onclick = copiarResumo;
   $('sel-indicador').onchange = ev => { state.evolCol = ev.target.value; carregarEvol(); };
   $('chips-janela').onclick = ev => {
     const b = ev.target.closest('.chip');

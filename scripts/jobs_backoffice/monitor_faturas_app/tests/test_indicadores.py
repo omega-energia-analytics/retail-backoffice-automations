@@ -162,6 +162,16 @@ def test_painel_recorta_distribuidora_e_conta_linhas_no_mes():
     assert sem['linhas_no_mes'] == 0 and sem['valores']['VALOR_PAGO'] is None
 
 
+def test_painel_com_varias_distribuidoras_soma_e_diz_quem_ficou_de_fora():
+    df = base(linha('2026-11', 'A', VALOR_PAGO=10.0), linha('2026-11', 'B', VALOR_PAGO=5.0),
+              linha('2026-11', 'C', VALOR_PAGO=1.0), linha('2026-10', 'D', VALOR_PAGO=7.0))
+    p = ind.painel(df, '2026-11', ['A', 'B', 'D'], HOJE)
+    assert p['valores']['VALOR_PAGO'] == 15.0          # C não foi escolhida; D não tem linha no mês
+    assert p['linhas_no_mes'] == 2
+    assert p['distribuidoras_sem_linha'] == ['D']
+    assert ind.painel(df, '2026-11', [], HOJE)['distribuidoras_sem_linha'] == []
+
+
 # --- por distribuidora e evolução ---------------------------------------------------------------------
 def test_por_distribuidora_total_segue_as_mesmas_regras():
     df = base(

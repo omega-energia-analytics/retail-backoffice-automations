@@ -4,4 +4,6 @@ pywebview
 pandas
 openpyxl
 python-dotenv
-snowflake-connector-python[pandas]==3.14.0
+# secure-local-storage = keyring: sem ele o conector NÃO guarda o token do login por navegador no
+# Windows e pede autenticação a cada abertura (_auth.py: "cannot cache id token").
+snowflake-connector-python[pandas,secure-local-storage]==3.14.0

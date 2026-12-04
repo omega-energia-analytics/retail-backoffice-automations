@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Monitor de Faturas</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="logo"><span class="ico" data-icone="doc-check"></span>Monitor de Faturas</div>
+    <nav>
+      <button class="nav-btn active" data-view="geral"><span class="ico" data-icone="grade"></span>Visão geral</button>
+      <button class="nav-btn" data-view="distribuidoras"><span class="ico" data-icone="tabela"></span>Por distribuidora</button>
+      <button class="nav-btn" data-view="evolucao"><span class="ico" data-icone="grafico"></span>Evolução</button>
+      <button class="nav-btn" data-view="detalhe"><span class="ico" data-icone="filtro"></span>Detalhe</button>
+    </nav>
+    <div class="sidebar-footer">
+      <button id="btn-refresh" title="Consulta a view de novo no Snowflake"><span class="ico" data-icone="atualizar"></span>Atualizar</button>
+      <div id="carregado-em" class="rodape-linha">—</div>
+      <div id="fonte" class="rodape-linha fonte" title="Objeto do Snowflake que o app lê (definido em scripts/sql/stg_monitor_faturas.sql)">—</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <!-- Filtros globais: uma linha, acima de tudo o que eles recortam -->
+    <div class="filtros" role="group" aria-label="Filtros">
+      <label for="sel-mes">Mês de referência</label>
+      <select id="sel-mes" title="Mês de competência da fatura (não é a data de pagamento)"></select>
+      <span id="tag-mes" class="tag hidden"></span>
+      <label for="sel-dist">Distribuidora</label>
+      <select id="sel-dist"></select>
+    </div>
+    <div id="aviso" class="banner hidden"></div>
+
+    <!-- VISÃO GERAL -->
+    <section id="view-geral" class="view active">
+      <div class="titulo-linha">
+        <h1 id="geral-titulo">Visão geral</h1>
+        <button id="btn-export-geral" class="secondary" title="Todos os indicadores do mês e do recorte, com o mês anterior e a variação"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+      </div>
+      <p class="muted" id="geral-sub">—</p>
+      <div id="grupos"></div>
+    </section>
+
+    <!-- POR DISTRIBUIDORA -->
+    <section id="view-distribuidoras" class="view">
+      <div class="titulo-linha">
+        <h1 id="dist-titulo">Por distribuidora</h1>
+        <button id="btn-export-dist" class="secondary"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+      </div>
+      <p class="muted">Clique numa distribuidora para abrir a visão geral dela. A linha <strong>Total</strong> junta pelas
+        mesmas regras do painel: soma quantidades, R$ e kWh, e recalcula os percentuais a partir dos R$ e das UCs
+        (não é a média da coluna). O Excel leva todas as colunas da view.</p>
+      <div class="table-wrap"><table id="tbl-dist"></table></div>
+    </section>
+
+    <!-- EVOLUÇÃO -->
+    <section id="view-evolucao" class="view">
+      <div class="titulo-linha">
+        <h1>Evolução</h1>
+        <button id="btn-export-evol" class="secondary"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+      </div>
+      <div class="filtros filtros-evol">
+        <label for="sel-indicador">Indicador</label>
+        <select id="sel-indicador"></select>
+        <div class="chips" id="chips-janela" role="group" aria-label="Período"></div>
+      </div>
+      <figure class="chart-card">
+        <figcaption>
+          <div class="chart-titulo" id="evol-titulo">—</div>
+          <div class="legenda" id="evol-legenda"></div>
+        </figcaption>
+        <div id="chart" class="chart" tabindex="0" role="img" aria-label="Gráfico de linha"></div>
+        <div id="chart-tip" class="tip hidden" role="status" aria-live="polite"></div>
+      </figure>
+      <p class="muted" id="evol-nota"></p>
+      <details class="tabela-evol" open>
+        <summary>Tabela</summary>
+        <div class="table-wrap"><table id="tbl-evol"></table></div>
+      </details>
+    </section>
+
+    <!-- DETALHE: os indicadores da Visão geral numa tabela, com escolha de quais colunas aparecem -->
+    <section id="view-detalhe" class="view">
+      <div class="titulo-linha">
+        <h1 id="det-titulo">Detalhe</h1>
+        <button id="btn-export-det" class="secondary" title="Exporta a tabela como está na tela: as linhas e os indicadores marcados"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+      </div>
+      <div class="filtros filtros-det">
+        <span class="filtro-rotulo">Linhas</span>
+        <div class="chips" id="chips-modo" role="group" aria-label="Linhas da tabela"></div>
+        <span class="filtro-rotulo" id="det-periodo-rotulo">Período</span>
+        <div class="chips" id="chips-det-janela" role="group" aria-label="Período"></div>
+      </div>
+      <p class="muted" id="det-sub">—</p>
+      <div class="detalhe">
+        <aside class="seletor" aria-label="Indicadores da tabela">
+          <input id="det-busca" type="search" placeholder="Buscar indicador…" aria-label="Buscar indicador" autocomplete="off">
+          <div class="seletor-acoes">
+            <button class="link" id="det-todos" title="Marca todos os indicadores visíveis na lista">Todos</button>
+            <button class="link" id="det-principais" title="Volta aos indicadores principais de cada card da Visão geral">Principais</button>
+            <button class="link" id="det-limpar">Limpar</button>
+          </div>
+          <div class="seletor-conta" id="det-conta" aria-live="polite">—</div>
+          <div id="det-lista" class="seletor-lista"></div>
+        </aside>
+        <div class="table-wrap tabela-det"><table id="tbl-det"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+  <div id="loading" class="hidden">
+    <div class="loading-box"><div class="spinner"></div><div id="loading-msg"></div></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

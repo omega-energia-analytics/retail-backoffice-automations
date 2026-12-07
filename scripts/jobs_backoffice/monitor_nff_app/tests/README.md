@@ -10,7 +10,7 @@ SQLite**, sem rede: nada aqui toca Snowflake, Microsoft Graph nem o
 > pagamentos, o dedup do FattureWeb por nota — saíram do `monitor.py`, e os 31 testes delas saíram
 > daqui. Elas viraram as etapas
 > `stg_02` a `stg_12` do repo `serena-analytics/retail-backoffice`, protegidas pela suíte da view
-> (`tests/v_monitor_nff`: 8 invariantes e 7 monitores) e pela do `monitor_nff_historico`. As seções
+> (`tests/v_monitor_nff`: 12 invariantes e 7 monitores) e pela do `monitor_nff_historico`. As seções
 > abaixo continuam sendo **o porquê** de cada regra, com os casos reais; cada uma diz onde a regra
 > mora hoje. Aqui ficaram a regra do painel (pagamento, refaturamento, recorte do mês, prazo, Em
 > aberto) e a leitura/tipagem da view.
@@ -59,9 +59,9 @@ anterior preservado).
 ### De/para de UC por endereço (`_depara_uc_por_endereco`)
 
 *Desde 07/12/2026 no dbt: `stg_09_depara_uc_endereco` (o cadastro é a `stg_08`). Os 7 testes das
-salvaguardas abaixo (`test_depara_endereco_*`) saíram com a função, e a suíte da view não tem sinal
-específico delas: a garantia hoje é o cruzamento com o app antigo. Mexer na `stg_09` pede um
-invariante novo antes.*
+salvaguardas abaixo (`test_depara_endereco_*`) saíram com a função; quem as guarda agora são os
+invariantes `DEPARA_UC_REPETIDA` e `DEPARA_ENDERECO_AMBIGUO` da suíte da view
+(`tests/v_monitor_nff/` no serena-analytics), provados por mutação.*
 
 Terceira fonte do de/para `UC → ACRONIMO`, depois de (1) `monitoramento_hist_usina` e (2)
 aprendizado do próprio `df_merged`. Resolve **UC que troca de código na distribuidora**: a CPFL
@@ -188,9 +188,9 @@ nota **Cancelada de valor 0**; a nota boa, paga, está como `194412037.0`.
 
 `_nf_key` trata `42937901.0`, `042937901` e `42937901` como a mesma nota. O merge exato continua
 mandando — o 2º passe só preenche o que ficou vazio, então é estritamente aditivo. Duas
-salvaguardas, testadas aqui até 06/12/2026 (`test_completar_*`). A `stg_12` mantém as duas, mas a
-suíte da view **não tem sinal específico** para elas: a garantia hoje é o cruzamento com o app
-antigo (base idêntica em 07/12/2026). Mexer na `stg_12` pede um invariante novo antes.
+salvaguardas, testadas aqui até 06/12/2026 (`test_completar_*`). A `stg_12` mantém as duas, e a
+suíte da view as guarda com `CHAVE_AMBIGUA_USADA` e `CHAVE_NAO_RECUPERADA`, nos 5 passes, provados
+por mutação.
 
 1. **Só disputa a chave quem informa algo.** Linha de origem sem nenhuma das colunas de interesse
    não candidata. É o que resolve a GO-MNU-01: a nota Cancelada não tem pagamento nem status de
@@ -296,7 +296,8 @@ das colunas pedidas, e `FATURA_VALOR` vem preenchido em **toda** linha de AP —
 Cancelada do GO-MNU-01, hoje eliminada justamente por não ter pagamento nem parcela. Na mesma
 chamada ela voltaria à disputa, a chave viraria ambígua e o pagamento que hoje é recuperado se
 perderia. Havia teste para as duas formas, provando a diferença (saiu com a função em 07/12/2026;
-a separação continua na `stg_12`). Em chamada própria o pior caso fica contido no valor: chave
+a separação continua na `stg_12`, e juntar os passes dispara `CHAVE_NAO_RECUPERADA` na suíte da
+view). Em chamada própria o pior caso fica contido no valor: chave
 ambígua descarta o **valor** (fica `—`, investigável) sem tocar na data.
 
 ## Fora de cobertura (por enquanto)

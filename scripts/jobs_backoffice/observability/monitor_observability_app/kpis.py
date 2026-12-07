@@ -231,7 +231,8 @@ def kpi1(d, idx, inicio, meses):
 
     cols = ["MES", "NFF", "USINA", "DISTRIBUIDORA", "DATA_NFF", "VALOR_ORACLE", "VALOR_LOG",
             "ORIGEM", "USUARIO_LOG"]
-    return {"por_mes": por_mes, "linhas": _registros(base.sort_values(["MES", "ORIGEM", "USINA"]), cols)}
+    # NFF no fim: desempate, para a ordem da tabela não depender da ordem das linhas da base
+    return {"por_mes": por_mes, "linhas": _registros(base.sort_values(["MES", "ORIGEM", "USINA", "NFF"]), cols)}
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +309,9 @@ def kpi2(d, hoje, meses):
         ["atrasada", "vencida", "paga_sem_data", "sem_vencimento", "substituida", "cancelada"])]
     return {
         "por_mes": por_mes,
-        "linhas": _registros(problemas.sort_values(["MES", "STATUS", "USINA"]), cols),
+        # NFF no fim: mesma usina com duas notas no mês e status não pode trocar de posição a
+        # cada carga (a ordem das linhas da V_MONITOR_NFF não é a do df_merged antigo)
+        "linhas": _registros(problemas.sort_values(["MES", "STATUS", "USINA", "NFF"]), cols),
         "n_vencidas_agora": int((base["STATUS"] == "vencida").sum()),
     }
 

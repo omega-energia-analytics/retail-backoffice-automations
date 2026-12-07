@@ -220,6 +220,11 @@ def _nf_key(series):
     igual, e aí o merge exato não acha a nota — ou acha a ERRADA. Caso real (GO-MNU-01,
     jun/2026): o monitoramento guarda '194412037' e no Oracle esse número exato é uma
     nota Cancelada de valor 0; a nota boa, paga, está como '194412037.0'.
+
+    [07/12/2026] O 2º passe de chave da base (que usava esta função) mudou para a view
+    V_MONITOR_NFF — macro `nf_key` do dbt, mesma regra. Esta função segue sendo a regra
+    canônica do lado Python: a tela Quick Invoices e a aba KPIs do observability casam
+    notas com ela (e o teste test_nf_key_igual_ao_monitor amarra as duas).
     """
     s = (
         _fmt_nf(series)
@@ -228,45 +233,6 @@ def _nf_key(series):
     )
     # nota que era só zeros virou '' — chave inútil, fora (mesma ideia do _fmt_nf)
     return s.where(s.ne(''))
-
-
-def _completar_por_chave_normalizada(df, df_fonte, colunas):
-    """Preenche `colunas` de `df` nas linhas que o merge EXATO deixou vazias, casando
-    por `_nf_key`. Altera `df` no lugar; devolve (linhas_preenchidas, chaves_ambíguas).
-
-    Estritamente ADITIVO: só escreve onde o valor está nulo, então toda linha que já
-    casava no merge exato sai idêntica. É um complemento do merge, não um substituto.
-
-    Duas salvaguardas contra casar a nota errada:
-
-    1. Só disputa a chave quem INFORMA algo — linha de origem com todas as `colunas`
-       nulas não candidata. É o que resolve o caso GO-MNU-01: a nota Cancelada não tem
-       pagamento nem status de parcela, então ela sai da disputa e a chave, que era
-       ambígua, passa a ter uma única candidata.
-    2. Chave que AINDA aponta pra mais de uma nota de origem é descartada inteira.
-       Ficar sem pagamento é bem menos grave que exibir o pagamento de outra fatura.
-    """
-    fonte = df_fonte.copy()
-    fonte['_NF_KEY'] = _nf_key(fonte['NOTA_FISCAL'])
-    fonte = fonte.dropna(subset=['_NF_KEY'])
-    fonte = fonte[fonte[list(colunas)].notna().any(axis=1)]      # salvaguarda 1
-
-    por_chave = fonte.groupby('_NF_KEY')['NOTA_FISCAL'].nunique()
-    ambiguas = int((por_chave > 1).sum())                         # salvaguarda 2
-    fonte = (
-        fonte[fonte['_NF_KEY'].isin(por_chave[por_chave == 1].index)]
-        .drop_duplicates('_NF_KEY')
-        .set_index('_NF_KEY')
-    )
-
-    chave = _nf_key(df['NOTA_FISCAL'])
-    tocadas = pd.Series(False, index=df.index)
-    for c in colunas:
-        de_fora = chave.map(fonte[c])
-        preencher = df[c].isna() & de_fora.notna()
-        df.loc[preencher, c] = de_fora[preencher]
-        tocadas |= preencher
-    return int(tocadas.sum()), ambiguas
 
 
 def _fmt_uc(v):
@@ -284,121 +250,21 @@ def _fmt_uc(v):
 def _dinheiro(series):
     """Converte dinheiro para float, aceitando o texto em formato BR do FattureWeb.
 
-    `TOTAL_DA_FATURA` chega como TEXTO ('32810,15', '0,0'), e `pd.to_numeric` direto
+    `TOTAL_DA_FATURA` chegava como TEXTO ('32810,15', '0,0'), e `pd.to_numeric` direto
     devolve NaN pra qualquer valor com vírgula — então a 'Divergência Valor' nunca era
     calculada fora dos testes (que usam float). Mesma regra do `db._num`: o ponto só é
     decimal quando não há vírgula ('1.234,56' -> 1234.56). Float passa intacto e
     ausente/ilegível vira NaN.
+
+    [07/12/2026] Desde a troca para a V_MONITOR_NFF o total já chega NUMÉRICO (o carregar_base
+    converte para float). O texto BR continua aceito: os fixtures de teste usam, e o
+    kpis.dinheiro do observability (valor do log do quickinvoices) tem teste de paridade com esta
+    função. O histórico não passa por aqui: normaliza com o db._num.
     """
     s = series.astype(str).str.strip()
     br = s.str.contains(',', regex=False)
     s = s.where(~br, s.str.replace('.', '', regex=False).str.replace(',', '.', regex=False))
     return pd.to_numeric(s, errors='coerce')
-
-
-# Ordem dos degraus das duas cascatas de data. Explícita e lado a lado porque a diferença
-# entre elas é PROPOSITAL — ver _cascata_datas.
-DEGRAUS_MES     = ['DATA_DA_APRESENTACAO_DA_FATURA', 'DATA_APRES_FW', 'MES_REF_FW',      'DATA_INVOICE']
-DEGRAUS_CHEGADA = ['DATA_DA_APRESENTACAO_DA_FATURA', 'DATA_APRES_FW', 'DATA_EMISSAO_FW', 'DATA_INVOICE']
-
-
-def _cascata_datas(df, com_monitoramento=True):
-    """Preenche DATA_REFERENCIA e DATA_CHEGADA. Altera `df` no lugar e devolve.
-
-    São DUAS perguntas diferentes que antes compartilhavam a mesma resposta (`Data
-    Chegada` era literalmente a DATA_REFERENCIA):
-
-      DATA_REFERENCIA -> "de que MÊS é esta fatura?"  (define em que mês ela aparece)
-      DATA_CHEGADA    -> "QUANDO ela chegou?"          (o que o painel exibe, e o Status usa)
-
-    Por isso os dois últimos degraus divergem:
-
-    - No MÊS, a competência (MES_REF_FW) vem ANTES do INVOICEDATE do Oracle. O INVOICEDATE
-      é data de LANÇAMENTO contábil e, pra distribuidora com lag de emissão, jogava a
-      fatura no mês seguinte: a CELPE leva ~40-47 dias entre competência e emissão, então
-      competência 05 e 06 caíam as DUAS em julho. O mês de competência ficava vazio (falso
-      "Atrasada" sem NFF) e o mês seguinte recebia duas faturas do mesmo acrônimo, onde o
-      tail(1) descartava uma — 17 faturas invisíveis em 2026 (CELPE 12, COELBA 4, CEPISA 1).
-
-    - Na CHEGADA entra a EMISSÃO do FattureWeb, e a competência NÃO entra: competência é
-      sempre dia 1º, seria uma data de chegada falsa. Emissão é quando a distribuidora
-      emitiu de fato (PE-VEN-01, competência 06/2026 -> emitida 10/07/2026).
-
-    Quem preenche apresentação (CPFL, Equatorial...) para no 1º/2º degrau nas DUAS
-    cascatas — pra essas distribuidoras nada muda.
-
-    `com_monitoramento=False` no suplemento FW, que por definição não tem a apresentação
-    do monitoramento.
-    """
-    def _primeiro_preenchido(degraus):
-        if not com_monitoramento:
-            degraus = [c for c in degraus if c != 'DATA_DA_APRESENTACAO_DA_FATURA']
-        s = df[degraus[0]]
-        for c in degraus[1:]:
-            s = s.fillna(df[c])
-        return s
-
-    df['DATA_REFERENCIA'] = _primeiro_preenchido(DEGRAUS_MES)
-    df['DATA_CHEGADA'] = _primeiro_preenchido(DEGRAUS_CHEGADA)
-    return df
-
-
-def _depara_uc_por_endereco(df_uc_end, uc_to_acronimo):
-    """Estende o de/para UC->ACRONIMO para UC que TROCOU DE CÓDIGO na distribuidora.
-    Devolve (novos_pares, endereços_ambíguos_descartados) — não altera o dict recebido.
-
-    O problema: a CPFL migrou as UCs pro padrão ANEEL na competência 06/2026. As antigas
-    ('4003…', 10 díg.) param em maio, as novas ('55x/56x', 12 díg.) começam em junho, e
-    NENHUMA fonte de de/para cobre a virada. Todas foram checadas e estão vazias:
-    monitoramento_hist_usina (não tem UC de 12 díg.), FATTUREWEB_INSTALACOES.CODIGO_ANTIGO
-    (8.831 instalações CPFL, ZERO preenchidas), CONSUMER_UNIT_ALIAS do SIGMA (só UC de
-    cliente, não de geradora), FATTUREWEB_USINAS.CONTRATO (vazio desde 09/2025) e
-    DESCRIPTION/UNIDADE_CONSUMIDORA do Oracle (vazios nessas notas). Sem de/para, a fatura
-    não pode ser posicionada no projeto e a usina aparece como falso "Atrasada" sem NFF.
-
-    O que resolve: o ENDEREÇO da instalação, que o próprio FattureWeb já traz. Ele é
-    IDÊNTICO antes e depois da troca — é a mesma usina no mesmo lugar. Então a UC antiga,
-    que tem acrônimo, empresta o acrônimo pro endereço, e a UC nova o herda. Nenhuma fonte
-    nova entra no pipeline. Desambigua até casos finos: em Araraquara, 'CRT 166A' é a
-    SP-ARQ-03 e 'CRT 166B' a SP-ARQ-04.
-
-    Duas salvaguardas — na dúvida, melhor a usina seguir sem fatura do que exibir a fatura
-    de OUTRA usina:
-    1. endereço que aponta pra mais de um acrônimo fica de fora (SP-ATN-01 e SP-ATN-02
-       dividem literalmente o mesmo endereço em Morro Agudo);
-    2. UC cujos endereços levem a acrônimos diferentes também fica de fora.
-    """
-    d = df_uc_end.copy()
-    d['UC'] = d['UC'].apply(_fmt_uc)
-    # normalização leve: caixa, bordas e espaços repetidos. De propósito NÃO mexe em
-    # pontuação — 'TP - TP -' e 'TP TP' são endereços de usinas DIFERENTES em Morro Agudo,
-    # e achatar isso colaria as duas.
-    d['_END'] = (
-        d['ENDERECO'].astype(str).str.upper().str.strip()
-        .str.replace(r'\s+', ' ', regex=True)
-    )
-    d = d.dropna(subset=['UC'])
-    d = d[~d['_END'].isin(['', 'NAN', 'NONE', '<NA>'])].drop_duplicates(['UC', '_END'])
-
-    d['_ACR'] = d['UC'].map(uc_to_acronimo)
-
-    conhecidas = d[d['_ACR'].notna()]
-    por_end = conhecidas.groupby('_END')['_ACR'].nunique()
-    ambiguos = int((por_end > 1).sum())                                   # salvaguarda 1
-    end_to_acr = (
-        conhecidas[conhecidas['_END'].isin(por_end[por_end == 1].index)]
-        .drop_duplicates('_END').set_index('_END')['_ACR']
-    )
-
-    orfas = d[d['_ACR'].isna()].copy()
-    orfas['_ACR_NOVO'] = orfas['_END'].map(end_to_acr)
-    orfas = orfas.dropna(subset=['_ACR_NOVO'])
-    por_uc = orfas.groupby('UC')['_ACR_NOVO'].nunique()                   # salvaguarda 2
-    novos = (
-        orfas[orfas['UC'].isin(por_uc[por_uc == 1].index)]
-        .drop_duplicates('UC').set_index('UC')['_ACR_NOVO'].to_dict()
-    )
-    return novos, ambiguos
 
 
 def _status(row, hoje_date):
@@ -464,115 +330,39 @@ def _dias_para_vencer(row, hoje_date):
     return int((row['Data Esperada'].date() - hoje_date).days)
 
 
-# Blocos de coluna que o resto do pipeline espera de cada fonte de pagamento. Explícitos
-# porque a query recortada devolve os DOIS blocos na mesma linha e eles precisam sair
-# separados: se STATUS_INSTALLMENT viajasse dentro de df_pag, o merge de df_inst mais
-# adiante criaria sufixos _x/_y e o 3º degrau de pagamento pararia de ser lido.
-COLS_PAG = ['NOTA_FISCAL', 'FATURA_VALOR', 'DATA_DE_PAGAMENTO', 'DATA_INVOICE', 'STATUS_NFF']
-COLS_INST = ['NOTA_FISCAL', 'STATUS_INSTALLMENT', 'DATA_STATUS_INSTALLMENT']
+# Tipos das colunas da V_MONITOR_NFF (scripts/sql/stg_v_monitor_nff.sql). O conector devolve
+# DATE como datetime.date e NUMBER com casas como Decimal; o resto do app (montar_mes, Status,
+# prazo, KPIs) faz conta de data com datetime64 e de dinheiro com float — o carregar_base
+# converte aqui, uma vez. Coluna que não está nas listas segue como veio (texto).
+COLS_DATA_VIEW = [
+    'DATA_DA_APRESENTACAO_DA_FATURA', 'DATA_APRES_FW', 'DATA_EMISSAO_FW', 'MES_REF_FW',
+    'DATA_INVOICE', 'DATA_REFERENCIA', 'DATA_CHEGADA', 'VENCIMENTO_FW', 'DATA_NFF',
+    'DATA_DE_PAGAMENTO', 'PAGAMENTO', 'DATA_STATUS_INSTALLMENT',
+]
+COLS_DINHEIRO_VIEW = ['TOTAL_DA_FATURA', 'FATURA_VALOR']
+
+# Teto da leitura da view. Ela recalcula a cada consulta (~10-15 s com o warehouse livre,
+# medido em 07/12/2026); o teto é folgado para fila, mas existe para a abertura do app não
+# ficar carregando para sempre. Mesmo valor do monitor de faturas.
+TIMEOUT_VIEW_S = 180
 
 
-def _prep_pag(df):
-    """Tipa e deduplica o bloco de PAGAMENTO (AP_PAYMENTS).
-
-    na_position='first' é obrigatório: o default do pandas joga NaT pro FIM, e o
-    tail(1) acabaria elegendo justamente a linha SEM data de pagamento quando a
-    mesma nota tem uma linha paga e outra não — a fatura aparecia como não paga.
-
-    STATUS_NFF só vem da query recortada; no fallback (stg_pagamentos.sql) a coluna
-    não existe e entra vazia — sem status, nenhuma NFF é tratada como cancelada.
-    """
+def _preparar_view(df):
+    """Tipa a leitura crua da V_MONITOR_NFF: datas -> datetime64 sem fuso, dinheiro -> float.
+    Devolve um DataFrame novo. Puro pandas, sem rede (é o que o teste exercita)."""
     df = df.copy()
-    for c in COLS_PAG:
-        if c not in df.columns:
-            df[c] = None
-    df = df[COLS_PAG].copy()
-    df['DATA_DE_PAGAMENTO'] = _to_naive(df['DATA_DE_PAGAMENTO'])
-    df['DATA_INVOICE'] = _to_naive(df['DATA_INVOICE'])
-    df['NOTA_FISCAL'] = _fmt_nf(df['NOTA_FISCAL'])
-    return df.sort_values(
-        'DATA_DE_PAGAMENTO', na_position='first'
-    ).groupby('NOTA_FISCAL', as_index=False).tail(1)
-
-
-def _prep_inst(df):
-    """Tipa e deduplica o bloco de PARCELA (AP_INSTALLMENTS), guardando só a evidência
-    POSITIVA de pagamento.
-
-    O filtro por 'Totalmente paga' serve aos dois caminhos: na query recortada ele é o
-    que separa as linhas com parcela paga das demais (que vêm com NULL no CASE), e na
-    query antiga é no-op — lá o WHERE já filtrou no servidor.
-    """
-    df = df[COLS_INST].copy()
-    df['NOTA_FISCAL'] = _fmt_nf(df['NOTA_FISCAL'])
-    df['DATA_STATUS_INSTALLMENT'] = _to_naive(df['DATA_STATUS_INSTALLMENT'])
-    df = df[df['STATUS_INSTALLMENT'].eq('Totalmente paga')]
-    # 1 linha por INVOICENUMBER na origem; dropna/drop_duplicates é blindagem da chave
-    return df.dropna(subset=['NOTA_FISCAL']).drop_duplicates('NOTA_FISCAL')
-
-
-def _carregar_pagamentos(conn, mp):
-    """Lê pagamento + status de parcela do Oracle. Devolve (df_pag, df_inst).
-
-    [perf] UMA leitura da AP_ORACLE_VIEW, recortada nas notas das usinas
-    (stg_pagamentos_usinas.sql). Antes eram DUAS leituras da view inteira e o custo era
-    quase todo desperdício — medição de 05/08/2026:
-
-        stg_pagamentos.sql              1.004.303 linhas
-        stg_pagamentos_installment.sql    975.691 linhas  ('Totalmente paga' é 97% da view)
-        de fato usadas                      1.113 linhas
-
-    Ou seja ~2 milhões de linhas trafegadas e desempacotadas em pandas pra usar 1.113
-    (0,06%), e a ap_oracle_view é `materialized='view'` sobre três QUALIFY ROW_NUMBER()
-    — era recalculada duas vezes por abertura do app. Era esse o gargalo do startup, não
-    o tamanho do histórico: 580.959 das 1.004.303 linhas já são >= 2025, então cortar por
-    data resolveria pouco (e INVOICEDATE é TEXT de formato misto).
-
-    O fallback repete o caminho ANTIGO (duas queries, AP inteira) e existe por dois
-    motivos: a query nova depende de colunas que são recentes na view (se o build dela
-    não rodou, ela falha inteira, e aí perder o pagamento junto seria pior), e ela cruza
-    com MONITORAMENTO_CUSD_AWS/FATTUREWEB_USINAS — um grant faltando ali não pode derrubar
-    o monitor. Dentro do fallback, a parcela segue sendo degrau opcional como antes.
-    """
-    print("[monitor] carregando pagamentos + parcela (V_AP_ORACLE_NOVO_PIPE, recorte usinas)...", flush=True)
-    try:
-        df = pd.read_sql(_get_query("pagamentos_usinas", mp), conn)
-        df.columns = df.columns.str.upper().str.strip()
-        df_pag, df_inst = _prep_pag(df), _prep_inst(df)
-        print(
-            f"[monitor] {len(df_pag)} pagamentos e {len(df_inst)} parcelas "
-            f"'Totalmente paga' em 1 query ({len(df)} linhas lidas da view)",
-            flush=True
-        )
-        return df_pag, df_inst
-    except Exception as e:
-        print(
-            f"[monitor] AVISO: query recortada indisponível ({type(e).__name__}: {e}). "
-            "Caindo pro caminho antigo: AP inteira em 2 queries (startup fica lento).",
-            flush=True
-        )
-
-    df = pd.read_sql(_get_query("pagamentos", mp), conn)
     df.columns = df.columns.str.upper().str.strip()
-    df_pag = _prep_pag(df)
-    print(f"[monitor] {len(df_pag)} pagamentos carregados", flush=True)
-
-    print("[monitor] carregando status de parcela (AP_INSTALLMENTS)...", flush=True)
-    try:
-        df_i = pd.read_sql(_get_query("pagamentos_installment", mp), conn)
-        df_i.columns = df_i.columns.str.upper().str.strip()
-        df_inst = _prep_inst(df_i)
-        print(f"[monitor] {len(df_inst)} faturas 'Totalmente paga' na parcela", flush=True)
-    except Exception as e:
-        print(
-            f"[monitor] AVISO: status de parcela indisponível ({type(e).__name__}: {e}). "
-            "A ap_oracle_view provavelmente ainda não expõe STATUS_PAGAMENTO_INSTALLMENT — "
-            "rode o build da view. Pagamento segue só por AP_PAYMENTS + monitoramento_cusd_aws.",
-            flush=True
-        )
-        df_inst = pd.DataFrame(columns=COLS_INST)
-
-    return df_pag, df_inst
+    for c in COLS_DATA_VIEW:
+        if c in df.columns:
+            df[c] = _to_naive(df[c])
+    for c in COLS_DINHEIRO_VIEW:
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors='coerce').astype('float64')
+    # O merge com PROJETOS e o groupby do montar_mes são por ACRONIMO exato (o carregar_base
+    # antigo também tirava as bordas).
+    if 'ACRONIMO' in df.columns:
+        df['ACRONIMO'] = df['ACRONIMO'].str.strip()
+    return df
 
 
 # Frescura do FattureWeb no Snowflake: instante da última carga FW -> Snowflake, já em BRT
@@ -625,257 +415,68 @@ def _ler_carga_fw(conn):
 
 
 def carregar_base():
-    """Parte cara do pipeline: conecta, roda as queries e devolve o
-    `df_merged` (já com DATA_REFERENCIA) + o `df_projetos` estático.
+    """Parte cara do pipeline: conecta, lê a V_MONITOR_NFF e devolve o `df_merged` (uma
+    linha por nota, já com DATA_REFERENCIA e DATA_CHEGADA) + o `df_projetos` estático.
 
     NÃO recorta mês — quem fatia é `montar_mes()`. É feito pra ser cacheado e
     reaproveitado entre trocas de mês, evitando re-consultar o Snowflake (que
-    reautentica no browser e roda vários read_sql) só pra olhar outro mês dos
-    MESMOS dados. As queries não filtram data no servidor, então a base já traz
-    todo o histórico disponível — o recorte que existe é de ESCOPO, não de período
-    (só notas de usina; ver _carregar_pagamentos).
+    reautentica no browser) só pra olhar outro mês dos MESMOS dados. A view não filtra
+    data, então a base traz todo o histórico disponível.
+
+    [07/12/2026] A base vem PRONTA da view dbt V_MONITOR_NFF (scripts/sql/stg_v_monitor_nff.sql).
+    Até aqui o app rodava 4 queries (âncora USINAS_GERACAO, pagamento e parcela do Oracle,
+    FattureWeb e cadastro de usinas) e cruzava tudo em pandas: dedup do FattureWeb por nota, as
+    duas cascatas de data, o suplemento FW+Oracle com o de/para de UC (cadastro, aprendido e
+    endereço), a parcela e o 2º passe de chave normalizada. A mesma regra, em SQL, são as etapas
+    stg_01 a stg_12 do monitor_nff_historico (repo serena-analytics/retail-backoffice), que a
+    view reaproveita. Validada contra o carregar_base antigo em RETAIL_PROD em 07/12/2026: mesmas
+    2.416 linhas e colunas; a única diferença é o FATURA_ID das notas com 2ª via no FattureWeb (a
+    view exibe sempre a via mais recente; aqui dependia da ordem das linhas). Regra da base
+    mudou? Muda no dbt — este arquivo só tipa as colunas.
+
+    Sem fallback de propósito: se a view falhar (permissão, build quebrado), o app avisa em vez
+    de abrir com uma regra diferente. Acesso: role RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO.
     """
+    global ULTIMA_CARGA_FW
     conf = _get_conf()
     mp = conf['model_parameters']
     _, conn = _init_connections()
+    try:
+        print("[monitor] carregando a base (V_MONITOR_NFF)...", flush=True)
+        try:
+            cur = conn.cursor()
+            cur.execute(_get_query("monitor_nff", mp), timeout=TIMEOUT_VIEW_S)
+            df_merged = pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
+        except Exception as e:
+            raise RuntimeError(
+                f"Não foi possível ler a V_MONITOR_NFF ({type(e).__name__}: {e}). Se for "
+                "permissão, peça a role RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO."
+            ) from e
+        df_merged = _preparar_view(df_merged)
 
-    query = _get_query("job_monitoramento", mp)
-    df_faturas = pd.read_sql(query, conn)
-    df_faturas.columns = df_faturas.columns.str.upper().str.strip()
+        ULTIMA_CARGA_FW = _ler_carga_fw(conn)
+        print(f"[monitor] última carga do FW no Snowflake (BRT): {ULTIMA_CARGA_FW}", flush=True)
+    finally:
+        conn.close()
 
-    # parsing flexível: aceita string '%d/%m/%Y', ISO '%Y-%m-%d', e datetime já tipado
-    df_faturas['DATA_DA_APRESENTACAO_DA_FATURA'] = _to_naive(
-        df_faturas['DATA_DA_APRESENTACAO_DA_FATURA'], dayfirst=True
+    n_ref = int(df_merged['DATA_REFERENCIA'].notna().sum())
+    n_cheg = int(df_merged['DATA_CHEGADA'].notna().sum())
+    n_vias = int(df_merged['OUTRAS_VIAS_FW'].notna().sum()) if 'OUTRAS_VIAS_FW' in df_merged else 0
+    print(
+        f"[monitor] base: {len(df_merged)} linhas {df_merged['FONTE'].value_counts().to_dict()}; "
+        f"REFERENCIA={n_ref}, CHEGADA={n_cheg}; {n_vias} notas com 2ª via no FattureWeb",
+        flush=True
     )
-    # PAGAMENTO (monitoramento_cusd_aws) é uma data %d/%m/%Y ('' quando não pago).
-    # Fonte de pagamento mais fresca que a AP_ORACLE_VIEW — usada como fallback abaixo
-    # pra fechar a janela em que o pagamento já ocorreu mas ainda não entrou no Oracle.
-    df_faturas['PAGAMENTO'] = _to_naive(df_faturas['PAGAMENTO'], dayfirst=True)
-    print(f"[monitor] df_faturas: {len(df_faturas)} linhas, NaT em DATA_APRES: {df_faturas['DATA_DA_APRESENTACAO_DA_FATURA'].isna().sum()}", flush=True)
-
-    # Pagamento (AP_PAYMENTS) + status da parcela (AP_INSTALLMENTS), as duas evidências
-    # de "essa fatura foi paga?". A AP_PAYMENTS não é a única porta: quando o Oracle quita
-    # a parcela e o pagamento não chega naquela tabela, PAYMENT_DATE fica nulo e a fatura
-    # aparece como "A pagar" mesmo paga (jun/2026: 2.372 faturas, 4 das 6 usinas do mês).
-    # Vêm da mesma leitura da view, já separadas em dois blocos — ver _carregar_pagamentos.
-    df_pag, df_inst = _carregar_pagamentos(conn, mp)
-
-    print("[monitor] carregando faturamento (FATTUREWEB_USINAS)...", flush=True)
-    query_fw = _get_query("fattureweb_usinas", mp)
-    df_fw = pd.read_sql(query_fw, conn)
-    df_fw.columns = df_fw.columns.str.upper().str.strip()
-    df_fw['NOTA_FISCAL'] = _fmt_nf(df_fw['NOTA_FISCAL'])
-    df_fw['DATA_DA_APRESENTACAO_DA_FATURA'] = _to_naive(
-        df_fw['DATA_DA_APRESENTACAO_DA_FATURA'], dayfirst=True
-    )
-    # MES_DE_REFERENCIA (competência, ex.: 01/06/2026) — última âncora de mês pra
-    # distribuidoras que não preenchem apresentação (CELPE/COELBA/CEMIG) e cuja nota
-    # nem sempre está no Oracle. Sem isso a fatura fica sem DATA_REFERENCIA e some do
-    # recorte de mês (vira falso "Atrasada" com NFF/UC em branco).
-    df_fw['MES_REF_FW'] = _to_naive(df_fw['MES_DE_REFERENCIA_DA_FATURA'], dayfirst=True)
-    # [add] Emissão da fatura pela distribuidora. É a melhor DATA DE CHEGADA disponível
-    # quando ninguém preenche apresentação (CELPE/COELBA/CEMIG): a fatura de competência
-    # 06/2026 da PE-VEN-01 foi emitida em 10/07/2026 e essa é a data real de chegada.
-    # Não confundir com MES_REF_FW (competência, sempre dia 1º) nem com o INVOICEDATE do
-    # Oracle (lançamento contábil, que pode ser bem depois — 27/07 pra fatura de 14/07).
-    df_fw['DATA_EMISSAO_FW'] = _to_naive(df_fw['DATA_DE_EMISSAO_DA_FATURA'], dayfirst=True)
-    # [add] Vencimento impresso na fatura (prazo da distribuidora). O painel não usa; é a base
-    # do KPI 2 (faturas não pagas no prazo) da aba KPIs do monitor de observability, que lê
-    # este mesmo carregar_base() para os números baterem com o painel.
-    df_fw['VENCIMENTO_FW'] = _to_naive(df_fw['DATA_DE_VENCIMENTO_DA_FATURA'], dayfirst=True)
-    # mantém o registro mais recente por NFF.
-    # na_position='first' pelo mesmo motivo do df_pag: com o default, uma nota que
-    # tem duas linhas no fattureweb (uma com apresentação, outra sem) elegia a SEM
-    # apresentação, zerando o DATA_APRES_FW. A cascata de DATA_REFERENCIA então caía
-    # pro degrau seguinte e a fatura ganhava Data Chegada/Status errados.
-    df_fw = df_fw.sort_values(
-        'DATA_DA_APRESENTACAO_DA_FATURA', na_position='first'
-    ).groupby('NOTA_FISCAL', as_index=False).tail(1)
-    df_fw_keep = df_fw[['NOTA_FISCAL','DATA_DA_APRESENTACAO_DA_FATURA','NUMERO_DA_INSTALACAO',
-                        'MES_REF_FW','DATA_EMISSAO_FW','ENDERECO','FATURA_ID','TOTAL_DA_FATURA',
-                        'VENCIMENTO_FW']].rename(
-        columns={'DATA_DA_APRESENTACAO_DA_FATURA': 'DATA_APRES_FW', 'NUMERO_DA_INSTALACAO': 'UC'}
-    )
-    print(f"[monitor] {len(df_fw_keep)} faturas no fattureweb_usinas", flush=True)
-
-    global ULTIMA_CARGA_FW
-    ULTIMA_CARGA_FW = _ler_carga_fw(conn)
-    print(f"[monitor] última carga do FW no Snowflake (BRT): {ULTIMA_CARGA_FW}", flush=True)
 
     df_projetos = pd.DataFrame(
         PROJETOS,
         columns=['Projeto','ACRONIMO','Distribuidora','Dia','Forma Recebimento']
     )
     # Escopo do dashboard: usinas FW (Fattureweb) + E-MAIL. N/A fica de fora (fluxo
-    # manual, sem NFF rastreável). Nem toda distribuidora de E-MAIL sobe pro
-    # monitoramento_cusd_aws ainda (CELPE/COELBA/CEMIG), então esses acrônimos podem
-    # aparecer como "sem fatura" até começarem a ser ingeridos.
+    # manual, sem NFF rastreável).
     df_projetos = df_projetos[df_projetos['Forma Recebimento'].isin(['FW', 'E-MAIL'])].copy()
     df_projetos['ACRONIMO'] = df_projetos['ACRONIMO'].str.strip()
     print(f"[monitor] {len(df_projetos)} projetos FW em monitoramento", flush=True)
-
-    # Estratégia: cruzar monitoramento_cusd_aws com AP_ORACLE_VIEW por NFF ANTES do filtro,
-    # pra ter DATA_INVOICE do Oracle como fallback de "qual mês é essa fatura".
-    # Várias distribuidoras (COELBA, CEMIG, CELPE) não preenchem DATA_APRESENTACAO,
-    # então sem o Oracle a gente não sabe que mês é a fatura.
-    df_faturas = df_faturas.copy()
-    df_faturas['ACRONIMO'] = df_faturas['ACRONIMO'].astype(str).str.strip()
-    df_faturas['NOTA_FISCAL'] = _fmt_nf(df_faturas['NOTA_FISCAL'])
-
-    df_merged = df_faturas.merge(df_fw_keep, on='NOTA_FISCAL', how='left')
-    df_merged = df_merged.merge(df_pag, on='NOTA_FISCAL', how='left')
-
-    df_merged = _cascata_datas(df_merged)
-
-    n_apres = df_merged['DATA_DA_APRESENTACAO_DA_FATURA'].notna().sum()
-    n_fw = df_merged['DATA_APRES_FW'].notna().sum()
-    n_invoice = df_merged['DATA_INVOICE'].notna().sum()
-    n_mesref = df_merged['MES_REF_FW'].notna().sum()
-    n_emissao = df_merged['DATA_EMISSAO_FW'].notna().sum()
-    n_ref = df_merged['DATA_REFERENCIA'].notna().sum()
-    n_cheg = df_merged['DATA_CHEGADA'].notna().sum()
-    print(f"[monitor] cobertura: APRES_mon={n_apres}, APRES_fw={n_fw}, EMISSAO_fw={n_emissao}, INVOICE_oracle={n_invoice}, MES_REF_fw={n_mesref}, REFERENCIA={n_ref}/{len(df_merged)}, CHEGADA={n_cheg}/{len(df_merged)}", flush=True)
-
-    # ------------------------------------------------------------------
-    # [add] Suplemento FW+Oracle — resgata faturas que NÃO entraram no
-    # monitoramento_cusd_aws.
-    #
-    # O merge acima é ancorado no monitoramento (df_faturas à esquerda), então
-    # uma nota que chegou por e-mail, foi cadastrada no FattureWeb e paga no
-    # Oracle mas nunca subiu pro monitoramento fica invisível — o projeto aparece
-    # como "Atrasada" com NFF/UC em branco (falso-negativo típico de
-    # CELPE/COELBA/CEMIG, ver comentário do escopo acima). Aqui trazemos essas
-    # notas de volta como linhas ADITIVAS.
-    #
-    # O gargalo é o ACRONIMO: só o monitoramento amarra nota->projeto. Resolvemos
-    # aprendendo um de/para UC->ACRONIMO a partir dos próprios dados já cruzados
-    # (linhas onde a nota passou pelo monitoramento no passado, casando o ACRONIMO
-    # do monitoramento com a UC do FattureWeb). Nenhuma fonte nova é introduzida.
-    #
-    # Aditividade: cada linha suplementar carrega FONTE='FW_SUPLEMENTO', e
-    # montar_mes faz o monitoramento SEMPRE vencer dentro do mesmo ACRONIMO/mês.
-    # Logo, todo (ACRONIMO, mês) que já tinha linha de monitoramento sai idêntico;
-    # só (ACRONIMO, mês) hoje vazios passam a exibir a nota resgatada.
-    df_merged['FONTE'] = 'MONITORAMENTO'
-
-    # de/para UC->ACRONIMO de duas fontes, unidas:
-    #  (1) monitoramento_hist_usina (query hist_usina_livia) — o CADASTRO de usinas,
-    #      mesma fonte que o monit_hist_usina.py usa; traz NUMERO_DA_INSTALACAO +
-    #      ACRONIMO pra TODA usina, inclusive as que nunca passaram pelo
-    #      monitoramento_cusd_aws (CELPE/COELBA/CEMIG). É o que faltava pra
-    #      posicionar as faturas resgatadas no projeto certo.
-    #  (2) aprendido do próprio df_merged (ACRONIMO do mon x UC do FW), como reforço.
-    # UC que mapeie pra >1 ACRONIMO (ambígua, ou fontes discordantes) fica de fora.
-    df_hist = pd.read_sql(_get_query("hist_usina_livia", mp), conn)
-    df_hist.columns = df_hist.columns.str.upper().str.strip()
-    link_hist = df_hist[['NUMERO_DA_INSTALACAO', 'ACRONIMO']].rename(
-        columns={'NUMERO_DA_INSTALACAO': 'UC'}
-    )
-    link_learn = df_merged.loc[df_merged['ACRONIMO'].notna(), ['UC', 'ACRONIMO']]
-
-    link = pd.concat([link_hist, link_learn], ignore_index=True)
-    link['UC'] = link['UC'].apply(_fmt_uc)
-    link['ACRONIMO'] = link['ACRONIMO'].astype(str).str.strip()
-    link = link.dropna(subset=['UC'])
-    link = link[~link['ACRONIMO'].isin(['', 'nan', 'None', '<NA>'])]
-    n_por_uc = link.groupby('UC')['ACRONIMO'].nunique()
-    ucs_ok = n_por_uc[n_por_uc == 1].index
-    uc_to_acronimo = (
-        link[link['UC'].isin(ucs_ok)]
-        .drop_duplicates('UC')
-        .set_index('UC')['ACRONIMO']
-        .to_dict()
-    )
-    ucs_ambiguas = int((n_por_uc > 1).sum())
-    print(f"[monitor] de/para UC->ACRONIMO: {len(uc_to_acronimo)} UCs (hist_usina={len(link_hist)} linhas; {ucs_ambiguas} UCs ambíguas descartadas)", flush=True)
-
-    #  (3) por ENDEREÇO do FattureWeb — resgata UC que TROCOU DE CÓDIGO na distribuidora
-    #      (migração da CPFL pro padrão ANEEL em 06/2026). Ver _depara_uc_por_endereco:
-    #      o endereço não muda quando o número muda, então a UC antiga empresta o acrônimo
-    #      pro endereço e a nova herda. Roda DEPOIS das fontes 1 e 2 e só preenche UC que
-    #      elas não cobriram — nenhum par existente é sobrescrito.
-    novos_por_end, end_ambiguos = _depara_uc_por_endereco(
-        df_fw_keep[['UC', 'ENDERECO']], uc_to_acronimo
-    )
-    uc_to_acronimo.update(novos_por_end)
-    print(f"[monitor] de/para por ENDEREÇO: +{len(novos_por_end)} UCs que trocaram de código ({end_ambiguos} endereços ambíguos descartados)", flush=True)
-
-    # Nota sem número não é rastreável nem casa com o monitoramento — fica de fora
-    # do suplemento em vez de virar uma linha órfã sem NFF.
-    nffs_no_mon = set(df_merged['NOTA_FISCAL'].dropna())
-    df_supl = df_fw_keep[
-        df_fw_keep['NOTA_FISCAL'].notna()
-        & ~df_fw_keep['NOTA_FISCAL'].isin(nffs_no_mon)
-    ].copy()
-    df_supl['ACRONIMO'] = df_supl['UC'].apply(_fmt_uc).map(uc_to_acronimo)
-    n_fw_fora = len(df_supl)
-    df_supl = df_supl[df_supl['ACRONIMO'].notna()].copy()  # sem de/para, não dá pra posicionar no projeto
-    df_supl = df_supl.merge(df_pag, on='NOTA_FISCAL', how='left')  # pagamento Oracle por NFF
-    df_supl = _cascata_datas(df_supl, com_monitoramento=False)
-    df_supl['PAGAMENTO'] = pd.NaT  # PAGAMENTO só existe no monitoramento_cusd_aws
-    df_supl['FONTE'] = 'FW_SUPLEMENTO'
-    print(f"[monitor] suplemento FW+Oracle: {len(df_supl)}/{n_fw_fora} faturas fora do monitoramento resgatadas (resto sem de/para de UC)", flush=True)
-
-    df_merged = pd.concat([df_merged, df_supl], ignore_index=True)
-
-    # Status de parcela entra DEPOIS do concat de propósito: assim vale igualmente para as
-    # linhas de monitoramento e para as suplementares. As suplementares dependem mais dele —
-    # ali PAGAMENTO é NaT por construção, então AP_PAYMENTS era a única fonte de pagamento
-    # (foi o caso da BA-RAN-01 em junho: paga na parcela, sem PAYMENT_DATE, e por vir do
-    # suplemento não tinha nem o PAGAMENTO do monitoramento pra salvar).
-    df_merged = df_merged.merge(df_inst, on='NOTA_FISCAL', how='left')
-
-    # ------------------------------------------------------------------
-    # [add] 2º passe de chave: recupera pagamento quando as pontas escreveram a MESMA
-    # nota de formas diferentes ('.0' no fim, zero à esquerda). O merge exato acima
-    # continua mandando; aqui só preenchemos o que ele deixou vazio.
-    #
-    # Restrito às colunas de PAGAMENTO de propósito. DATA_INVOICE fica de fora porque
-    # alimenta a cascata de DATA_REFERENCIA — completá-la MOVERIA faturas de mês no
-    # painel, o que não é aditivo e é decisão separada.
-    #
-    n_pag, amb_pag = _completar_por_chave_normalizada(
-        df_merged, df_pag, ['DATA_DE_PAGAMENTO']
-    )
-    # [fix] FATURA_VALOR pela mesma chave normalizada, em chamada SEPARADA da data.
-    #
-    # Era o que faltava pro 'Valor Oracle' aparecer em NFF com ZERO À ESQUERDA: o merge
-    # exato falha nessas notas (o monitoramento guarda '047744547', o Oracle '47744547'),
-    # então quem as recupera é este passe — e recuperando só a data, a fatura saía "paga"
-    # com o valor em branco. Foi o padrão que apareceu no painel: das NFF exibidas, só as
-    # sem zero à esquerda traziam valor.
-    #
-    # SEPARADA de propósito, não junto na lista acima. A salvaguarda 1 exige que a linha
-    # de origem informe ALGUMA das colunas pedidas, e FATURA_VALOR vem preenchido em toda
-    # linha de AP — inclusive na nota Cancelada do GO-MNU-01, que hoje é eliminada
-    # justamente por não ter pagamento nem parcela. Na mesma chamada ela voltaria à disputa,
-    # a chave viraria ambígua outra vez e o pagamento que hoje é recuperado se perderia.
-    # Em chamada própria, o pior caso fica contido no valor: chave ambígua descarta o
-    # VALOR (que fica '—', investigável) sem tocar na data de pagamento.
-    n_val, amb_val = _completar_por_chave_normalizada(
-        df_merged, df_pag, ['FATURA_VALOR']
-    )
-    n_inst_key, amb_inst = _completar_por_chave_normalizada(
-        df_merged, df_inst, ['STATUS_INSTALLMENT', 'DATA_STATUS_INSTALLMENT']
-    )
-    # [add] DATA_NFF = data da NFF no Oracle (INVOICEDATE), também pela chave normalizada.
-    # Coluna NOVA de propósito: DATA_INVOICE alimenta a cascata de mês e completá-la moveria
-    # faturas de mês no painel (ver acima). Aqui é só leitura para a aba KPIs do monitor de
-    # observability (KPI 1 pelo mês da NFF; KPI 2 marca NFF lançada depois do vencimento).
-    # Chamada própria pelo mesmo motivo do FATURA_VALOR: chave ambígua perde só esta coluna.
-    df_merged['DATA_NFF'] = df_merged['DATA_INVOICE']
-    _completar_por_chave_normalizada(
-        df_merged, df_pag.rename(columns={'DATA_INVOICE': 'DATA_NFF'}), ['DATA_NFF']
-    )
-    # [add] STATUS_NFF pela chave normalizada, em chamada própria pelo mesmo motivo: chave
-    # ambígua perde só o status (e sem status a NFF não é tratada como cancelada).
-    _completar_por_chave_normalizada(df_merged, df_pag, ['STATUS_NFF'])
-    print(
-        f"[monitor] 2º passe de chave: +{n_pag} pagamentos, +{n_val} valores de fatura, "
-        f"+{n_inst_key} status de parcela "
-        f"({amb_pag + amb_val + amb_inst} chaves ambíguas descartadas)",
-        flush=True
-    )
 
     n_inst = int(df_merged['STATUS_INSTALLMENT'].eq('Totalmente paga').sum())
     n_so_inst = int((
@@ -899,10 +500,11 @@ def pagamento_efetivo(df):
     aplica em todas as linhas do carregar_base() — os dois têm que dar o mesmo "Pago" para a
     mesma NFF. Mudou a regra? Muda aqui e vale para os dois.
 
-    "Pago" combina TRÊS fontes, em cascata de precedência:
-      1. AP_ORACLE_VIEW.PAYMENT_DATE  (DATA_DE_PAGAMENTO) — data real do pagamento
-      2. monitoramento_cusd_aws       (PAGAMENTO)         — mais fresca que o Oracle
-      3. status da parcela no Oracle  (STATUS_INSTALLMENT) — [add] ver abaixo
+    "Pago" combina TRÊS fontes, em cascata de precedência (todas chegam pela V_MONITOR_NFF):
+      1. PAYMENT_DATE do Oracle        (DATA_DE_PAGAMENTO) — data real do pagamento (stg_05)
+      2. PAGAMENTO da âncora           (PAGAMENTO)         — USINAS_GERACAO (stg_02); até
+                                                             15/10/2026 era a monitoramento_cusd_aws
+      3. status da parcela no Oracle   (STATUS_INSTALLMENT) — [add] ver abaixo (stg_06)
     É OR, nunca AND: as fontes divergem nos dois sentidos (há fatura paga em AP_PAYMENTS cuja
     parcela ainda diz 'Não paga'). Basta uma indicar pagamento.
     """
@@ -987,6 +589,13 @@ def marcar_substituidas(df):
     return df
 
 
+# Qual fatura do mês é a linha exibida de cada usina: ordem crescente, vence a ÚLTIMA (tail(1)).
+# Âncora antes do suplemento (_PRIO_FONTE), depois competência/mês (DATA_REFERENCIA), chegada e,
+# por fim, a maior NOTA_FISCAL — para o resultado não depender da ordem das linhas. É o mesmo
+# critério do stg_14 do monitor_nff_historico (dbt); mudou aqui, mude lá.
+ORDEM_LINHA_EXIBIDA = ['_PRIO_FONTE', 'DATA_REFERENCIA', 'DATA_CHEGADA', 'NOTA_FISCAL']
+
+
 def _trocar_substituidas(df_mes, df_recent):
     """Se a linha escolhida pelo tail(1) é uma fatura substituída, exibe no lugar a versão
     válida da mesma competência (a que chegou por último). Linha escolhida que não é
@@ -1005,7 +614,11 @@ def _trocar_substituidas(df_mes, df_recent):
             & (marcadas['MES_REF_FW'] == r['MES_REF_FW'])
             & marcadas['Fatura Válida']
         ]
-        novas.append(irmas.sort_values('DATA_CHEGADA', na_position='first').index[-1])
+        # Empate na chegada cai na ordem padrão (fonte, referência, nota) — mesmo critério do
+        # montar_mes e do stg_14 do monitor_nff_historico; ver ORDEM_LINHA_EXIBIDA.
+        chaves = ['DATA_CHEGADA'] + [c for c in ORDEM_LINHA_EXIBIDA
+                                     if c in irmas.columns and c != 'DATA_CHEGADA']
+        novas.append(irmas.sort_values(chaves, na_position='first').index[-1])
     return pd.concat([df_recent.drop(index=trocar), df_mes.loc[novas]])
 
 
@@ -1059,7 +672,8 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
 
     Não é aditivo para quem tem lag: essas linhas MUDAM de mês (é o objetivo). Para
     quem preenche apresentação (CPFL, Equatorial, Enel) nada muda — as duas cascatas
-    de `_cascata_datas` compartilham os dois primeiros degraus, então ali
+    de data (hoje montadas na V_MONITOR_NFF, stg_07/stg_10 do dbt) compartilham os dois
+    primeiros degraus, então ali
     DATA_CHEGADA == DATA_REFERENCIA e o recorte cai no mesmo mês de antes.
 
     A competência não se perde: sai na coluna nova `Competência`, que é o que
@@ -1131,9 +745,16 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
     # DATA_CHEGADA entra como último critério de desempate: dentro do mês, vence a de
     # competência mais recente (a fatura "da vez") e, empatada a competência, a que chegou
     # depois. Antes o critério era só DATA_REFERENCIA.
+    #
+    # [fix 07/12/2026] NOTA_FISCAL é o desempate final (vence a maior). Sem ele, duas faturas
+    # empatadas nas três chaves (mesma competência, mesma chegada) eram decididas pela ORDEM em
+    # que as linhas chegavam do Snowflake — que não é garantida: embaralhando a base, 6 a 9
+    # usinas-mês trocavam de NFF exibida, todas em 2024-2025. Mesmo critério do stg_14 do
+    # monitor_nff_historico (ROW_NUMBER ... NOTA_FISCAL DESC), então app e histórico escolhem
+    # a mesma linha.
     df_recent = (
         df_mes
-        .sort_values(['_PRIO_FONTE', 'DATA_REFERENCIA', 'DATA_CHEGADA'], na_position='first')
+        .sort_values(ORDEM_LINHA_EXIBIDA, na_position='first')
         .groupby('ACRONIMO')
         .tail(1)
         .copy()
@@ -1197,12 +818,13 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
 
     df['Data Esperada'] = df['Data Esperada'].dt.strftime('%d/%m/%Y')
     df['Data Chegada'] = df['Data Chegada'].dt.strftime('%d/%m/%Y').where(df['Data Chegada'].notna(), None)
-    # [add] FATURA_ID e Total Fatura, do FattureWeb (stg_fattureweb_usinas) — ajudam a
-    # identificar a fatura além da NFF.
+    # [add] FATURA_ID e Total Fatura, do FattureWeb — ajudam a identificar a fatura além da NFF.
+    # Nota com 2ª via no FattureWeb: FATURA_ID é a via mais recente (regra da V_MONITOR_NFF).
+    # Total Fatura chega numérico da view desde 07/12/2026 (antes era o texto BR do FW).
     df['Fatura ID'] = df['FATURA_ID']
     df['Total Fatura'] = df['TOTAL_DA_FATURA']
-    # [add] Valor Oracle (AP_ORACLE_VIEW.INVOICEAMOUNT, já vinha na query de pagamento como
-    # FATURA_VALOR e morria em _prep_pag) e a diferença contra o Total Fatura do FattureWeb.
+    # [add] Valor Oracle (INVOICEAMOUNT da nota no Oracle, coluna FATURA_VALOR da base) e a
+    # diferença contra o Total Fatura do FattureWeb.
     #
     # As duas pontas deveriam bater e NÃO batem: NFF 047744547 vale 19.142,04 no FattureWeb e
     # 7.525,59 no Oracle. Como "Pago" vem do Oracle e "Total Fatura" do FW, o painel dava a

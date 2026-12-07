@@ -5,6 +5,7 @@ A entrada imita o `df_merged`/`df_projetos` do monitor_nff_app/monitor.carregar_
 garantia que interessa é bater com o painel do monitor. Nada de rede nem Snowflake.
 """
 import json
+import re
 from datetime import date
 
 import pandas as pd
@@ -62,6 +63,16 @@ def _status(p):
 # ---------------------------------------------------------------------------
 # normalização
 # ---------------------------------------------------------------------------
+
+def test_colunas_do_kpi_estao_no_select_da_v_monitor_nff():
+    """A base dos KPIs é a V_MONITOR_NFF (via monitor.carregar_base, desde 07/12/2026), lida com
+    colunas explícitas. Coluna que o kpis.py espera e que o monitor não deriva (as em MAIÚSCULAS;
+    'Pago', 'Substituída' etc. saem do pagamento_efetivo/marcar_substituidas) tem que estar no SELECT."""
+    sql = monitor._get_query("monitor_nff", monitor._get_conf()["model_parameters"]).upper()
+    da_view = [c for c in k.COLUNAS_ESPERADAS if c.isupper()]
+    assert len(da_view) >= 10
+    assert [c for c in da_view if not re.search(rf"\b{c}\b", sql)] == []
+
 
 def test_nf_key_igual_ao_monitor():
     s = pd.Series(["047744547", "17767235.0", " 0042 ", "nan"])
@@ -285,6 +296,19 @@ def test_kpi2_zerada_e_anterior_a_serie_ficam_de_fora():
     ])
     assert p["kpi2"]["linhas"] == []
     assert p["kpi2"]["n_vencidas_agora"] == 0
+
+
+def test_linhas_desempatam_pela_nff_qualquer_que_seja_a_ordem_da_base():
+    """Mesma usina com duas notas no mesmo mês e status/origem: a tabela desempata pela NFF, não
+    pela ordem das linhas da base (que mudou com a V_MONITOR_NFF, 07/12/2026)."""
+    linhas = [
+        linha(NOTA_FISCAL="2", VENCIMENTO_FW="2026-10-09", FATURA_VALOR=1.0, DATA_NFF="2026-10-05"),
+        linha(NOTA_FISCAL="1", VENCIMENTO_FW="2026-10-09", FATURA_VALOR=1.0, DATA_NFF="2026-10-05"),
+    ]
+    for ordem in (linhas, linhas[::-1]):
+        p = payload(ordem, logs=[log([], quando="2026-10-01T10:00:00-03:00")])
+        assert [r["nff"] for r in p["kpi2"]["linhas"]] == ["1", "2"]
+        assert [r["nff"] for r in p["kpi1"]["linhas"]] == ["1", "2"]
 
 
 # ---------------------------------------------------------------------------

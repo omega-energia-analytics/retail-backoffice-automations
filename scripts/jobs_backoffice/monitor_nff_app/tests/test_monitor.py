@@ -1,12 +1,15 @@
-"""Testes dos helpers puros de monitor.py.
+"""Testes de monitor.py: helpers puros, montagem do painel (montar_mes) e a leitura da base.
 
-Cobre os helpers extraídos pro nível do módulo: `_to_naive`, `_fmt_uc`,
-`_status` e `_dias_para_vencer`. `consultar_faturas()` em si bate em
-Snowflake/Graph (rede + VPN), então fica fora do escopo de teste unitário.
+Desde 07/12/2026 a base vem pronta da V_MONITOR_NFF (dbt). A conexão de verdade bate em
+Snowflake/Graph (rede + VPN) e fica fora do teste unitário; o carregar_base é testado com uma
+conexão falsa (leitura, tipagem e erro de acesso).
 """
+import re
 from datetime import date, datetime
+from decimal import Decimal
 
 import pandas as pd
+import pytest
 from pandas import Timestamp
 
 import monitor
@@ -148,7 +151,7 @@ def test_fmt_nf_faz_strip():
 
 
 # ---------------------------------------------------------------------------
-# _nf_key / _completar_por_chave_normalizada — 2º passe de chave da nota
+# _nf_key — chave canônica da nota (Quick Invoices e aba KPIs casam por ela)
 # ---------------------------------------------------------------------------
 
 def test_nf_key_trata_ponto_zero_e_zero_a_esquerda_como_mesma_nota():
@@ -165,120 +168,6 @@ def test_nf_key_descarta_chave_inutil():
 
 def test_nf_key_preserva_nota_nao_numerica():
     assert monitor._nf_key(pd.Series(["NF-123"])).iloc[0] == "NF-123"
-
-
-def _fonte_pag(linhas):
-    """Fonte de pagamento (formato do df_pag): NOTA_FISCAL + DATA_DE_PAGAMENTO."""
-    df = pd.DataFrame(linhas, columns=["NOTA_FISCAL", "DATA_DE_PAGAMENTO"])
-    df["DATA_DE_PAGAMENTO"] = pd.to_datetime(df["DATA_DE_PAGAMENTO"], errors="coerce")
-    return df
-
-
-def _alvo(linhas):
-    """Alvo (formato do df_merged pós-merge exato)."""
-    df = pd.DataFrame(linhas, columns=["NOTA_FISCAL", "DATA_DE_PAGAMENTO"])
-    df["DATA_DE_PAGAMENTO"] = pd.to_datetime(df["DATA_DE_PAGAMENTO"], errors="coerce")
-    return df
-
-
-def test_completar_acha_pagamento_com_grafia_diferente():
-    # monitoramento tem '42937901', Oracle tem '042937901' -> merge exato não casou
-    df = _alvo([["42937901", None]])
-    n, amb = monitor._completar_por_chave_normalizada(
-        df, _fonte_pag([["042937901", "2026-06-11"]]), ["DATA_DE_PAGAMENTO"])
-    assert n == 1 and amb == 0
-    assert df.loc[0, "DATA_DE_PAGAMENTO"] == Timestamp("2026-06-11")
-
-
-def test_completar_nao_sobrescreve_valor_existente():
-    """Aditividade: linha que já casou no merge exato sai IDÊNTICA, mesmo que a
-    chave normalizada aponte para outra data."""
-    df = _alvo([["42937901", "2026-06-20"]])
-    n, _ = monitor._completar_por_chave_normalizada(
-        df, _fonte_pag([["042937901", "2026-06-11"]]), ["DATA_DE_PAGAMENTO"])
-    assert n == 0
-    assert df.loc[0, "DATA_DE_PAGAMENTO"] == Timestamp("2026-06-20")
-
-
-def test_completar_descarta_chave_ambigua():
-    """Duas notas de origem informativas com a mesma chave normalizada: não dá pra
-    saber qual é a do projeto. Ficar sem pagamento é melhor que mostrar o de outra."""
-    df = _alvo([["194412037", None]])
-    n, amb = monitor._completar_por_chave_normalizada(
-        df,
-        _fonte_pag([["194412037", "2026-06-16"], ["194412037.0", "2026-06-11"]]),
-        ["DATA_DE_PAGAMENTO"],
-    )
-    assert (n, amb) == (0, 1)
-    assert pd.isna(df.loc[0, "DATA_DE_PAGAMENTO"])
-
-
-def test_completar_desempata_ignorando_fonte_sem_informacao():
-    """Caso real GO-MNU-01: no Oracle existem '194412037' (nota Cancelada, sem
-    pagamento) e '194412037.0' (a paga). A linha que não informa nada não disputa a
-    chave, então ela deixa de ser ambígua e o pagamento certo é encontrado."""
-    df = _alvo([["194412037", None]])
-    n, amb = monitor._completar_por_chave_normalizada(
-        df,
-        _fonte_pag([["194412037", None], ["194412037.0", "2026-06-16"]]),
-        ["DATA_DE_PAGAMENTO"],
-    )
-    assert (n, amb) == (1, 0)
-    assert df.loc[0, "DATA_DE_PAGAMENTO"] == Timestamp("2026-06-16")
-
-
-def test_completar_com_fonte_vazia_nao_quebra():
-    # degrau desligado (view sem as colunas novas) -> df_inst vem vazio
-    df = _alvo([["42937901", None]])
-    n, amb = monitor._completar_por_chave_normalizada(
-        df, _fonte_pag([]), ["DATA_DE_PAGAMENTO"])
-    assert (n, amb) == (0, 0)
-    assert pd.isna(df.loc[0, "DATA_DE_PAGAMENTO"])
-
-
-def test_completar_ignora_nota_nula_no_alvo():
-    df = _alvo([[None, None], ["42937901", None]])
-    n, _ = monitor._completar_por_chave_normalizada(
-        df, _fonte_pag([["042937901", "2026-06-11"]]), ["DATA_DE_PAGAMENTO"])
-    assert n == 1
-    assert pd.isna(df.loc[0, "DATA_DE_PAGAMENTO"])
-    assert df.loc[1, "DATA_DE_PAGAMENTO"] == Timestamp("2026-06-11")
-
-
-# ---------------------------------------------------------------------------
-# desempate de duplicatas por nota (na_position)
-# ---------------------------------------------------------------------------
-
-def test_dedup_por_nota_mantem_linha_com_data_e_nao_a_nula():
-    """Regressão: a mesma nota tinha 2 linhas (uma com data, outra sem) e o
-    `sort_values(...).tail(1)` elegia a SEM data, porque o pandas joga NaT pro
-    fim por default. Resultado: apresentação/pagamento sumiam e o Status ficava
-    errado. Com na_position='first' a linha preenchida sobrevive.
-    """
-    df = pd.DataFrame({
-        "NOTA_FISCAL": ["111", "111", "222"],
-        "DATA": pd.to_datetime([None, "2026-06-10", "2026-06-11"]),
-    })
-    out = (
-        df.sort_values("DATA", na_position="first")
-          .groupby("NOTA_FISCAL", as_index=False)
-          .tail(1)
-          .set_index("NOTA_FISCAL")
-    )
-    assert out.loc["111", "DATA"] == Timestamp("2026-06-10")
-    assert out.loc["222", "DATA"] == Timestamp("2026-06-11")
-
-    # e continua elegendo a MAIS RECENTE quando as duas têm data
-    df2 = pd.DataFrame({
-        "NOTA_FISCAL": ["111", "111"],
-        "DATA": pd.to_datetime(["2026-06-01", "2026-06-20"]),
-    })
-    out2 = (
-        df2.sort_values("DATA", na_position="first")
-           .groupby("NOTA_FISCAL", as_index=False)
-           .tail(1)
-    )
-    assert out2.iloc[0]["DATA"] == Timestamp("2026-06-20")
 
 
 # ---------------------------------------------------------------------------
@@ -428,180 +317,6 @@ def test_montar_mes_pago_por_qualquer_fonte():
     assert jun['A-01']['Data Pagamento'] == '20/06/2026'
     assert jun['B-01']['Pago']
     assert jun['B-01']['Data Pagamento'] == '22/06/2026'
-
-
-# ---------------------------------------------------------------------------
-# _depara_uc_por_endereco — resgata UC que trocou de código na distribuidora
-# ---------------------------------------------------------------------------
-
-def _uc_end(pares):
-    """pares: [(UC, ENDERECO)]"""
-    return pd.DataFrame(pares, columns=['UC', 'ENDERECO'])
-
-
-def test_depara_endereco_resgata_uc_que_trocou_de_codigo():
-    """Caso real: a CPFL migrou a UC da SP-SLU-01 de '4003500102' para
-    '556837603586' na competência 06/2026. O endereço não mudou, então a UC nova
-    herda o acrônimo da antiga."""
-    df = _uc_end([
-        ('4003500102',   'CRT 142D, S/N1 TP - TP - STA LUCIA SANTA LUCIA - SP 14825-000'),
-        ('556837603586', 'CRT 142D, S/N1 TP - TP - STA LUCIA SANTA LUCIA - SP 14825-000'),
-    ])
-    novos, amb = monitor._depara_uc_por_endereco(df, {'4003500102': 'SP-SLU-01'})
-    assert novos == {'556837603586': 'SP-SLU-01'}
-    assert amb == 0
-
-
-def test_depara_endereco_desambigua_usinas_da_mesma_cidade():
-    """Araraquara tem duas usinas; o CRT no endereço separa: 166A é a SP-ARQ-03 e
-    166B a SP-ARQ-04. O de/para não pode trocar uma pela outra."""
-    df = _uc_end([
-        ('4003559327',   'CRT 166A, S/N1 TP - TP - ARARAQUARA ARARAQUARA - SP 14800-870'),
-        ('4003530133',   'CRT 166B, S/N1 TP - TP - ARARAQUARA ARARAQUARA - SP 14800-000'),
-        ('559670503544', 'CRT 166A, S/N1 TP - TP - ARARAQUARA ARARAQUARA - SP 14800-870'),
-        ('558369503568', 'CRT 166B, S/N1 TP - TP - ARARAQUARA ARARAQUARA - SP 14800-000'),
-    ])
-    novos, amb = monitor._depara_uc_por_endereco(
-        df, {'4003559327': 'SP-ARQ-03', '4003530133': 'SP-ARQ-04'})
-    assert novos == {'559670503544': 'SP-ARQ-03', '558369503568': 'SP-ARQ-04'}
-    assert amb == 0
-
-
-def test_depara_endereco_descarta_endereco_compartilhado():
-    """Salvaguarda 1 (caso real Morro Agudo): SP-ATN-01 e SP-ATN-02 têm o MESMO
-    endereço. Não há como saber de qual usina é a fatura — fica de fora."""
-    end = 'CRT 060D, S/N1 TP - TP - MRO AGUDO MORRO AGUDO - SP 14640-000'
-    df = _uc_end([('4003454946', end), ('4003454904', end), ('554676603556', end)])
-    novos, amb = monitor._depara_uc_por_endereco(
-        df, {'4003454946': 'SP-ATN-01', '4003454904': 'SP-ATN-02'})
-    assert novos == {}
-    assert amb == 1
-
-
-def test_depara_endereco_nao_confunde_pontuacao_diferente():
-    """A normalização é leve de propósito: 'TP - TP -' e 'TP TP' são endereços de
-    usinas DIFERENTES em Morro Agudo. Achatar pontuação colaria as duas."""
-    df = _uc_end([
-        ('4003454946',   'CRT 060D, S/N1 TP - TP - MRO AGUDO MORRO AGUDO - SP 14640-000'),
-        ('4003454755',   'CRT 060D, S/N1 TP TP MRO AGUDO MORRO AGUDO - SP 14640-000'),
-        ('554871803557', 'CRT 060D, S/N1 TP TP MRO AGUDO MORRO AGUDO - SP 14640-000'),
-    ])
-    novos, amb = monitor._depara_uc_por_endereco(
-        df, {'4003454946': 'SP-ATN-01', '4003454755': 'SP-ATN-03'})
-    assert novos == {'554871803557': 'SP-ATN-03'}   # e nunca SP-ATN-01
-    assert amb == 0
-
-
-def test_depara_endereco_normaliza_caixa_e_espacos():
-    df = _uc_end([
-        ('4003500102',   '  crt 142d,   s/n1 sta lucia  '),
-        ('556837603586', 'CRT 142D, S/N1 STA LUCIA'),
-    ])
-    novos, _ = monitor._depara_uc_por_endereco(df, {'4003500102': 'SP-SLU-01'})
-    assert novos == {'556837603586': 'SP-SLU-01'}
-
-
-def test_depara_endereco_descarta_uc_com_enderecos_divergentes():
-    """Salvaguarda 2: se os endereços de uma UC órfã levam a acrônimos diferentes,
-    não há resposta única — fica de fora."""
-    df = _uc_end([
-        ('4003500102', 'ENDERECO A'), ('4003559327', 'ENDERECO B'),
-        ('999999999999', 'ENDERECO A'), ('999999999999', 'ENDERECO B'),
-    ])
-    novos, _ = monitor._depara_uc_por_endereco(
-        df, {'4003500102': 'SP-SLU-01', '4003559327': 'SP-ARQ-03'})
-    assert novos == {}
-
-
-def test_depara_endereco_ignora_endereco_vazio_e_nao_sobrescreve():
-    # endereço vazio não vira chave; UC que já tem acrônimo não é tocada
-    df = _uc_end([('4003500102', ''), ('556837603586', None), ('4003559327', 'X')])
-    novos, _ = monitor._depara_uc_por_endereco(
-        df, {'4003500102': 'SP-SLU-01', '4003559327': 'SP-ARQ-03'})
-    assert novos == {}
-
-
-# ---------------------------------------------------------------------------
-# _cascata_datas — DATA_REFERENCIA (de que mês é) vs DATA_CHEGADA (quando chegou)
-# ---------------------------------------------------------------------------
-
-def _df_fontes(linhas):
-    """Linhas com as 5 fontes de data que alimentam as duas cascatas."""
-    cols = ['DATA_DA_APRESENTACAO_DA_FATURA', 'DATA_APRES_FW', 'MES_REF_FW',
-            'DATA_EMISSAO_FW', 'DATA_INVOICE']
-    df = pd.DataFrame(linhas, columns=cols)
-    for c in cols:
-        df[c] = pd.to_datetime(df[c], errors='coerce')
-    return df
-
-
-def test_cascata_apresentacao_vence_tudo():
-    """CPFL/Equatorial preenchem apresentação: param no 1º degrau nas duas cascatas,
-    então nada muda pra elas."""
-    df = monitor._cascata_datas(_df_fontes([{
-        'DATA_DA_APRESENTACAO_DA_FATURA': '2026-06-08', 'DATA_APRES_FW': '2026-06-09',
-        'MES_REF_FW': '2026-05-01', 'DATA_EMISSAO_FW': '2026-06-05',
-        'DATA_INVOICE': '2026-07-27',
-    }]))
-    assert df.loc[0, 'DATA_REFERENCIA'] == Timestamp('2026-06-08')
-    assert df.loc[0, 'DATA_CHEGADA'] == Timestamp('2026-06-08')
-
-
-def test_cascata_competencia_vence_lancamento_contabil_no_mes():
-    """Regressão CELPE: sem apresentação em nenhuma fonte, o mês tem que sair da
-    COMPETÊNCIA, não do INVOICEDATE (lançamento contábil). Antes a fatura de
-    competência 06 caía em julho, junho ficava vazio e virava falso 'Atrasada'."""
-    df = monitor._cascata_datas(_df_fontes([{
-        'DATA_DA_APRESENTACAO_DA_FATURA': None, 'DATA_APRES_FW': None,
-        'MES_REF_FW': '2026-06-01', 'DATA_EMISSAO_FW': '2026-07-10',
-        'DATA_INVOICE': '2026-07-13',
-    }]))
-    assert df.loc[0, 'DATA_REFERENCIA'] == Timestamp('2026-06-01')   # junho, não julho
-
-
-def test_cascata_chegada_usa_emissao_e_nunca_competencia():
-    """A data de chegada tem que ser a EMISSÃO real (10/07), não o dia 1º da
-    competência — competência não é data de chegada."""
-    df = monitor._cascata_datas(_df_fontes([{
-        'DATA_DA_APRESENTACAO_DA_FATURA': None, 'DATA_APRES_FW': None,
-        'MES_REF_FW': '2026-06-01', 'DATA_EMISSAO_FW': '2026-07-10',
-        'DATA_INVOICE': '2026-07-13',
-    }]))
-    assert df.loc[0, 'DATA_CHEGADA'] == Timestamp('2026-07-10')
-    assert df.loc[0, 'DATA_CHEGADA'] != df.loc[0, 'DATA_REFERENCIA']  # perguntas diferentes
-
-
-def test_cascata_sem_emissao_cai_no_lancamento():
-    df = monitor._cascata_datas(_df_fontes([{
-        'DATA_DA_APRESENTACAO_DA_FATURA': None, 'DATA_APRES_FW': None,
-        'MES_REF_FW': '2026-06-01', 'DATA_EMISSAO_FW': None, 'DATA_INVOICE': '2026-07-13',
-    }]))
-    assert df.loc[0, 'DATA_REFERENCIA'] == Timestamp('2026-06-01')
-    assert df.loc[0, 'DATA_CHEGADA'] == Timestamp('2026-07-13')
-
-
-def test_cascata_suplemento_ignora_apresentacao_do_monitoramento():
-    # no suplemento FW a coluna do monitoramento existe mas nunca deve ser usada
-    df = monitor._cascata_datas(_df_fontes([{
-        'DATA_DA_APRESENTACAO_DA_FATURA': '2026-01-01', 'DATA_APRES_FW': None,
-        'MES_REF_FW': '2026-06-01', 'DATA_EMISSAO_FW': '2026-07-10',
-        'DATA_INVOICE': '2026-07-13',
-    }]), com_monitoramento=False)
-    assert df.loc[0, 'DATA_REFERENCIA'] == Timestamp('2026-06-01')
-    assert df.loc[0, 'DATA_CHEGADA'] == Timestamp('2026-07-10')
-
-
-def test_cascata_competencias_distintas_nao_empilham_no_mesmo_mes():
-    """O empilhamento que fazia fatura DESAPARECER: competências 05 e 06 lançadas as
-    duas em julho no Oracle. Pela competência cada uma vai pro seu mês, e o
-    groupby(ACRONIMO).tail(1) deixa de descartar uma."""
-    df = monitor._cascata_datas(_df_fontes([
-        {'DATA_DA_APRESENTACAO_DA_FATURA': None, 'DATA_APRES_FW': None,
-         'MES_REF_FW': '2026-05-01', 'DATA_EMISSAO_FW': '2026-06-26', 'DATA_INVOICE': '2026-07-06'},
-        {'DATA_DA_APRESENTACAO_DA_FATURA': None, 'DATA_APRES_FW': None,
-         'MES_REF_FW': '2026-06-01', 'DATA_EMISSAO_FW': '2026-07-10', 'DATA_INVOICE': '2026-07-13'},
-    ]))
-    assert df['DATA_REFERENCIA'].dt.month.tolist() == [5, 6]   # antes era [7, 7]
 
 
 # ---------------------------------------------------------------------------
@@ -939,145 +654,6 @@ def test_listar_meses_inclui_corrente_e_ordena_desc():
     assert chaves == sorted(chaves, reverse=True)
 
 
-# ---------------------------------------------------------------------------
-# Leitura de pagamentos: UMA query recortada, com fallback pro caminho antigo.
-# Ver _carregar_pagamentos — antes eram duas leituras da AP_ORACLE_VIEW inteira
-# (1.004.303 + 975.691 linhas pra usar 1.113).
-# ---------------------------------------------------------------------------
-
-def _df_recortado():
-    """Shape de stg_pagamentos_usinas.sql: os DOIS blocos na mesma linha, com as
-    colunas de parcela nulas quando não há evidência positiva de pagamento."""
-    return pd.DataFrame([
-        {'NOTA_FISCAL': '111', 'FATURA_VALOR': 100.0, 'DATA_DE_PAGAMENTO': '2026-06-20',
-         'DATA_INVOICE': '2026-06-01', 'STATUS_INSTALLMENT': 'Totalmente paga',
-         'DATA_STATUS_INSTALLMENT': '2026-06-11'},
-        {'NOTA_FISCAL': '222', 'FATURA_VALOR': 200.0, 'DATA_DE_PAGAMENTO': None,
-         'DATA_INVOICE': '2026-06-02', 'STATUS_INSTALLMENT': None,
-         'DATA_STATUS_INSTALLMENT': None},
-    ])
-
-
-def _fake_read_sql(mapa):
-    """read_sql falso que despacha pelo NOME LÓGICO da query (os testes patcham
-    _get_query pra devolver o próprio nome). Valor do mapa pode ser um DataFrame ou
-    uma exceção, pra simular query indisponível. Devolve (função, lista_de_chamadas)."""
-    chamadas = []
-
-    def _read(sql, conn):
-        chamadas.append(sql)
-        r = mapa[sql]
-        if isinstance(r, Exception):
-            raise r
-        return r.copy()
-
-    return _read, chamadas
-
-
-def test_prep_pag_nao_deixa_parcela_vazar_pro_bloco_de_pagamento():
-    # se STATUS_INSTALLMENT viajasse dentro de df_pag, o merge de df_inst em
-    # carregar_base criaria sufixos _x/_y e o 3º degrau parava de ser lido
-    out = monitor._prep_pag(_df_recortado())
-    assert list(out.columns) == monitor.COLS_PAG
-    assert len(out) == 2
-    assert out.set_index('NOTA_FISCAL').loc['111', 'DATA_DE_PAGAMENTO'] == Timestamp('2026-06-20')
-
-
-def test_prep_pag_elege_a_linha_paga_quando_a_nota_repete():
-    # regressão do na_position='first': com o default do pandas o NaT vai pro FIM e o
-    # tail(1) elegia a linha SEM pagamento — a fatura aparecia como não paga
-    df = pd.DataFrame([
-        {'NOTA_FISCAL': '111', 'FATURA_VALOR': 100.0, 'DATA_DE_PAGAMENTO': '2026-06-20', 'DATA_INVOICE': '2026-06-01'},
-        {'NOTA_FISCAL': '111', 'FATURA_VALOR': 100.0, 'DATA_DE_PAGAMENTO': None, 'DATA_INVOICE': '2026-06-01'},
-    ])
-    out = monitor._prep_pag(df)
-    assert len(out) == 1
-    assert out.iloc[0]['DATA_DE_PAGAMENTO'] == Timestamp('2026-06-20')
-
-
-def test_prep_inst_guarda_so_a_evidencia_positiva():
-    out = monitor._prep_inst(_df_recortado())
-    assert list(out['NOTA_FISCAL']) == ['111']          # a 222 vem com NULL no CASE
-    assert out.iloc[0]['DATA_STATUS_INSTALLMENT'] == Timestamp('2026-06-11')
-
-
-def test_prep_inst_no_caminho_antigo_e_no_op():
-    # stg_pagamentos_installment.sql já filtra no servidor: nada pode ser descartado aqui
-    df = pd.DataFrame([
-        {'NOTA_FISCAL': '111', 'STATUS_INSTALLMENT': 'Totalmente paga', 'DATA_STATUS_INSTALLMENT': '2026-06-11'},
-        {'NOTA_FISCAL': '222', 'STATUS_INSTALLMENT': 'Totalmente paga', 'DATA_STATUS_INSTALLMENT': '2026-06-12'},
-    ])
-    out = monitor._prep_inst(df)
-    assert list(out['NOTA_FISCAL']) == ['111', '222']
-
-
-def test_prep_inst_descarta_nota_nula():
-    # nota nula viraria chave 'None'/'nan' e casaria com outra nota nula no merge
-    df = pd.DataFrame([
-        {'NOTA_FISCAL': None, 'STATUS_INSTALLMENT': 'Totalmente paga', 'DATA_STATUS_INSTALLMENT': '2026-06-11'},
-        {'NOTA_FISCAL': '222', 'STATUS_INSTALLMENT': 'Totalmente paga', 'DATA_STATUS_INSTALLMENT': '2026-06-12'},
-    ])
-    out = monitor._prep_inst(df)
-    assert list(out['NOTA_FISCAL']) == ['222']
-
-
-def test_carregar_pagamentos_le_a_view_uma_vez_so(monkeypatch):
-    read, chamadas = _fake_read_sql({'pagamentos_usinas': _df_recortado()})
-    monkeypatch.setattr(monitor, '_get_query', lambda nome, mp: nome)
-    monkeypatch.setattr(monitor.pd, 'read_sql', read)
-
-    df_pag, df_inst = monitor._carregar_pagamentos(object(), {})
-
-    assert chamadas == ['pagamentos_usinas']           # era 2x a AP_ORACLE_VIEW inteira
-    assert len(df_pag) == 2
-    assert list(df_inst['NOTA_FISCAL']) == ['111']
-
-
-def test_carregar_pagamentos_cai_pro_caminho_antigo(monkeypatch):
-    """A query recortada depende de colunas recentes na view e cruza com
-    MONITORAMENTO_CUSD_AWS/FATTUREWEB_USINAS: se falhar, o monitor tem que voltar ao
-    comportamento anterior (duas queries) em vez de ficar sem pagamento."""
-    read, chamadas = _fake_read_sql({
-        'pagamentos_usinas': RuntimeError('invalid identifier STATUS_PAGAMENTO_INSTALLMENT'),
-        'pagamentos': pd.DataFrame([
-            {'NOTA_FISCAL': '111', 'FATURA_VALOR': 100.0, 'DATA_DE_PAGAMENTO': '2026-06-20', 'DATA_INVOICE': '2026-06-01'},
-            {'NOTA_FISCAL': '222', 'FATURA_VALOR': 200.0, 'DATA_DE_PAGAMENTO': None, 'DATA_INVOICE': '2026-06-02'},
-        ]),
-        'pagamentos_installment': pd.DataFrame([
-            {'NOTA_FISCAL': '111', 'STATUS_INSTALLMENT': 'Totalmente paga', 'DATA_STATUS_INSTALLMENT': '2026-06-11'},
-        ]),
-    })
-    monkeypatch.setattr(monitor, '_get_query', lambda nome, mp: nome)
-    monkeypatch.setattr(monitor.pd, 'read_sql', read)
-
-    df_pag, df_inst = monitor._carregar_pagamentos(object(), {})
-
-    assert chamadas == ['pagamentos_usinas', 'pagamentos', 'pagamentos_installment']
-    assert len(df_pag) == 2
-    assert list(df_pag.columns) == monitor.COLS_PAG
-    assert list(df_inst['NOTA_FISCAL']) == ['111']
-
-
-def test_carregar_pagamentos_fallback_sem_parcela_nao_quebra(monkeypatch):
-    """Pior caso: recorte E parcela indisponíveis. Pagamento segue por AP_PAYMENTS e o
-    df_inst sai vazio COM as colunas certas (senão o merge em carregar_base quebra)."""
-    read, chamadas = _fake_read_sql({
-        'pagamentos_usinas': RuntimeError('sem grant em MONITORAMENTO_CUSD_AWS'),
-        'pagamentos': pd.DataFrame([
-            {'NOTA_FISCAL': '111', 'FATURA_VALOR': 100.0, 'DATA_DE_PAGAMENTO': '2026-06-20', 'DATA_INVOICE': '2026-06-01'},
-        ]),
-        'pagamentos_installment': RuntimeError('invalid identifier STATUS_PAGAMENTO_INSTALLMENT'),
-    })
-    monkeypatch.setattr(monitor, '_get_query', lambda nome, mp: nome)
-    monkeypatch.setattr(monitor.pd, 'read_sql', read)
-
-    df_pag, df_inst = monitor._carregar_pagamentos(object(), {})
-
-    assert len(df_pag) == 1
-    assert df_inst.empty
-    assert list(df_inst.columns) == monitor.COLS_INST
-
-
 def test_montar_mes_valor_oracle_divergente_do_fattureweb():
     """Caso real (NFF 047744547): 19.142,04 no FattureWeb, 7.525,59 no Oracle.
 
@@ -1183,51 +759,6 @@ def test_montar_mes_total_ausente_nao_e_zerada():
     jun = _por_acronimo(monitor.montar_mes(merged, projetos, 2026, 6, hoje=HOJE_JUL))['A-01']
     assert jun['Fatura Zerada'] is False
     assert jun['Pago'] is False
-
-
-def test_completar_recupera_valor_da_fatura_com_zero_a_esquerda():
-    """Caso real do painel: NFF com ZERO À ESQUERDA vinha 'paga' com 'Valor Oracle' vazio.
-
-    O monitoramento guarda '047744547' e o Oracle '47744547', então o merge exato falha e
-    quem recupera é este passe. Recuperando só a data, o valor ficava em branco — o padrão
-    que apareceu na tela (só NFF sem zero à esquerda traziam valor).
-    """
-    df = pd.DataFrame([{'NOTA_FISCAL': '047744547', 'FATURA_VALOR': None}])
-    fonte = pd.DataFrame([{'NOTA_FISCAL': '47744547', 'FATURA_VALOR': 7525.59}])
-    n, amb = monitor._completar_por_chave_normalizada(df, fonte, ['FATURA_VALOR'])
-    assert (n, amb) == (1, 0)
-    assert df.loc[0, 'FATURA_VALOR'] == 7525.59
-
-
-def test_completar_valor_em_chamada_separada_da_data():
-    """Por que FATURA_VALOR NÃO entra na mesma chamada da data (regressão GO-MNU-01).
-
-    FATURA_VALOR vem preenchido em toda linha de AP, inclusive na nota Cancelada. Junto
-    na mesma lista, a salvaguarda 1 (`.notna().any()`) deixaria a Cancelada disputar a
-    chave, ela voltaria a ser ambígua e o pagamento HOJE recuperado se perderia.
-    Separadas, a data segue sendo encontrada e só o valor é descartado por ambiguidade.
-    """
-    fonte = pd.DataFrame([
-        # nota Cancelada: sem pagamento, mas COM valor
-        {'NOTA_FISCAL': '194412037', 'DATA_DE_PAGAMENTO': pd.NaT, 'FATURA_VALOR': 0.0},
-        {'NOTA_FISCAL': '194412037.0', 'DATA_DE_PAGAMENTO': Timestamp('2026-06-16'), 'FATURA_VALOR': 1500.0},
-    ])
-
-    # juntas: a Cancelada volta à disputa e o pagamento se PERDE — o que não queremos
-    df_junto = pd.DataFrame([{'NOTA_FISCAL': '194412037', 'DATA_DE_PAGAMENTO': pd.NaT, 'FATURA_VALOR': None}])
-    n_junto, amb_junto = monitor._completar_por_chave_normalizada(
-        df_junto, fonte, ['DATA_DE_PAGAMENTO', 'FATURA_VALOR'])
-    assert (n_junto, amb_junto) == (0, 1)
-    assert pd.isna(df_junto.loc[0, 'DATA_DE_PAGAMENTO'])
-
-    # separadas (o que carregar_base faz): a data é encontrada; só o valor fica ambíguo
-    df = pd.DataFrame([{'NOTA_FISCAL': '194412037', 'DATA_DE_PAGAMENTO': pd.NaT, 'FATURA_VALOR': None}])
-    n_pag, _ = monitor._completar_por_chave_normalizada(df, fonte, ['DATA_DE_PAGAMENTO'])
-    n_val, amb_val = monitor._completar_por_chave_normalizada(df, fonte, ['FATURA_VALOR'])
-    assert n_pag == 1
-    assert df.loc[0, 'DATA_DE_PAGAMENTO'] == Timestamp('2026-06-16')
-    assert (n_val, amb_val) == (0, 1)          # valor descartado, e é o pior caso aceitável
-    assert pd.isna(df.loc[0, 'FATURA_VALOR'])
 
 
 # ---------------------------------------------------------------------------
@@ -1372,13 +903,6 @@ def test_montar_mes_competencias_diferentes_nao_trocam_a_linha():
     ])
     r = _por_acronimo(monitor.montar_mes(base, projetos, 2026, 5, hoje=HOJE_NOV))['BA-BAR-01']
     assert r['NFF'] == '3' and not r['Pago']
-
-
-def test_prep_pag_sem_status_no_fallback_nao_quebra():
-    df = pd.DataFrame({'NOTA_FISCAL': ['1'], 'FATURA_VALOR': [1.0],
-                       'DATA_DE_PAGAMENTO': [None], 'DATA_INVOICE': [None]})
-    out = monitor._prep_pag(df)
-    assert 'STATUS_NFF' in out.columns and out['STATUS_NFF'].isna().all()
 
 
 # ---------------------------------------------------------------------------
@@ -1574,3 +1098,161 @@ def test_utc_para_brt_atravessa_a_meia_noite():
 def test_utc_para_brt_vazio_ou_lixo_vira_none():
     assert monitor._utc_para_brt_iso(None) is None
     assert monitor._utc_para_brt_iso('nao e data') is None
+
+
+# ---------------------------------------------------------------------------
+# carregar_base — a base vem pronta da V_MONITOR_NFF (desde 07/12/2026)
+#
+# As regras que montavam a base aqui (dedup do FattureWeb, cascatas de data, suplemento e
+# de/para de UC, parcela, 2º passe de chave) viraram as etapas stg_01 a stg_12 do dbt, com a
+# suíte de testes da view (repo serena-analytics/retail-backoffice, tests/v_monitor_nff). O que
+# sobra para testar aqui é a leitura e a tipagem.
+# ---------------------------------------------------------------------------
+
+def _leitura_crua():
+    """Duas linhas como o conector devolve da view: DATE -> datetime.date, NUMBER com casas ->
+    Decimal, texto -> str, nulo -> None."""
+    return pd.DataFrame([
+        {'ACRONIMO': ' A-01 ', 'NOTA_FISCAL': '111', 'FONTE': 'MONITORAMENTO', 'UC': '123',
+         'FATURA_ID': '9', 'OUTRAS_VIAS_FW': '8', 'MES_REF_FW': date(2026, 5, 1),
+         'DATA_REFERENCIA': date(2026, 6, 5), 'DATA_CHEGADA': date(2026, 6, 5),
+         'VENCIMENTO_FW': date(2026, 6, 20), 'TOTAL_DA_FATURA': Decimal('32810.15'),
+         'FATURA_VALOR': Decimal('32810.1500'), 'STATUS_NFF': 'Validada', 'DATA_NFF': date(2026, 6, 6),
+         'DATA_DE_PAGAMENTO': None, 'PAGAMENTO': None, 'STATUS_INSTALLMENT': None,
+         'DATA_STATUS_INSTALLMENT': None},
+        {'ACRONIMO': 'B-01', 'NOTA_FISCAL': '222', 'FONTE': 'FW_SUPLEMENTO', 'UC': '456',
+         'FATURA_ID': '7', 'OUTRAS_VIAS_FW': None, 'MES_REF_FW': None,
+         'DATA_REFERENCIA': None, 'DATA_CHEGADA': None,
+         'VENCIMENTO_FW': None, 'TOTAL_DA_FATURA': None,
+         'FATURA_VALOR': None, 'STATUS_NFF': None, 'DATA_NFF': None,
+         'DATA_DE_PAGAMENTO': None, 'PAGAMENTO': None, 'STATUS_INSTALLMENT': None,
+         'DATA_STATUS_INSTALLMENT': None},
+    ])
+
+
+def test_preparar_view_tipa_datas_e_dinheiro():
+    df = monitor._preparar_view(_leitura_crua())
+    for c in monitor.COLS_DATA_VIEW:
+        if c in df.columns:
+            assert pd.api.types.is_datetime64_any_dtype(df[c]), c
+    assert df.loc[0, 'DATA_CHEGADA'] == Timestamp('2026-06-05')
+    assert pd.isna(df.loc[1, 'DATA_CHEGADA'])
+    assert df['TOTAL_DA_FATURA'].dtype == 'float64' and df.loc[0, 'TOTAL_DA_FATURA'] == 32810.15
+    assert df['FATURA_VALOR'].dtype == 'float64' and pd.isna(df.loc[1, 'FATURA_VALOR'])
+    assert df.loc[0, 'ACRONIMO'] == 'A-01'          # bordas fora: o merge com PROJETOS é exato
+    assert df.loc[0, 'OUTRAS_VIAS_FW'] == '8'       # texto passa intacto
+
+
+def test_montar_mes_sobre_a_view_tipada():
+    """A base da view passa pelo montar_mes sem conversão extra — e o Total Fatura sai NÚMERO
+    (antes era o texto BR do FattureWeb, que a UI exibia cru)."""
+    projetos = _df_projetos([('Usina A', 'A-01', 'CPFL', 10, 'FW')])
+    df = monitor._preparar_view(_leitura_crua())
+    r = _por_acronimo(monitor.montar_mes(df, projetos, 2026, 6, hoje=HOJE_JUL))['A-01']
+    assert r['NFF'] == '111' and r['Fatura ID'] == '9' and r['Competência'] == '05/2026'
+    assert r['Total Fatura'] == 32810.15 and r['Valor Oracle'] == 32810.15
+    assert r['Divergência Valor'] == 0.0
+    assert r['Vencimento'] == '20/06/2026' and r['Situação Prazo'] == 'Vencida'
+
+
+class _CursorFalso:
+    def __init__(self, df=None, erro=None):
+        self.df, self.erro, self.chamadas, self.description = df, erro, [], None
+
+    def execute(self, sql, timeout=None):
+        self.chamadas.append((sql, timeout))
+        if self.erro:
+            raise self.erro
+        self.description = [(c,) for c in self.df.columns]
+
+    def fetchall(self):
+        return [tuple(r) for r in self.df.itertuples(index=False)]
+
+
+class _ConnFalsa:
+    def __init__(self, cursor):
+        self._cursor, self.fechada = cursor, False
+
+    def cursor(self):
+        return self._cursor
+
+    def close(self):
+        self.fechada = True
+
+
+def _conectar_falso(monkeypatch, cursor):
+    conn = _ConnFalsa(cursor)
+    monkeypatch.setattr(monitor, '_init_connections', lambda: (None, conn))
+    monkeypatch.setattr(monitor, '_ler_carga_fw', lambda c: '2026-12-07T13:10:00')
+    monkeypatch.setattr(monitor, 'ULTIMA_CARGA_FW', None)   # restaurado ao fim do teste
+    return conn
+
+
+def test_carregar_base_le_a_view_e_devolve_a_base_tipada(monkeypatch):
+    cur = _CursorFalso(_leitura_crua())
+    conn = _conectar_falso(monkeypatch, cur)
+
+    df, projetos = monitor.carregar_base()
+
+    (sql, timeout), = cur.chamadas                              # UMA leitura (eram 4 queries)
+    assert 'RETAIL_PROD.BACKOFFICE.V_MONITOR_NFF' in sql        # o .sql real, pela chave do conf
+    assert timeout == monitor.TIMEOUT_VIEW_S
+    assert conn.fechada
+    assert monitor.ULTIMA_CARGA_FW == '2026-12-07T13:10:00'
+    assert len(df) == 2 and df.loc[0, 'DATA_CHEGADA'] == Timestamp('2026-06-05')
+    assert df['TOTAL_DA_FATURA'].dtype == 'float64'
+    assert set(projetos['Forma Recebimento']) == {'FW', 'E-MAIL'}   # N/A fora do painel
+
+
+def test_carregar_base_sem_acesso_a_view_avisa_a_role(monkeypatch):
+    """Sem fallback: view indisponível vira erro com a role a pedir, e a conexão fecha."""
+    cur = _CursorFalso(erro=RuntimeError('Object does not exist or not authorized'))
+    conn = _conectar_falso(monkeypatch, cur)
+    with pytest.raises(RuntimeError, match='RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO'):
+        monitor.carregar_base()
+    assert conn.fechada
+
+
+def test_sql_da_view_traz_todas_as_colunas_que_o_app_usa():
+    """Coluna que o app (ou a aba KPIs do observability) lê tem que estar no SELECT explícito."""
+    sql = monitor._get_query('monitor_nff', monitor._get_conf()['model_parameters']).upper()
+    usadas = set(monitor.COLS_DATA_VIEW) | set(monitor.COLS_DINHEIRO_VIEW) | {
+        'ACRONIMO', 'NOTA_FISCAL', 'FONTE', 'UC', 'FATURA_ID', 'STATUS_NFF', 'STATUS_INSTALLMENT'}
+    faltando = sorted(c for c in usadas if not re.search(rf'\b{c}\b', sql))
+    assert faltando == []
+
+
+# ---------------------------------------------------------------------------
+# Desempate da linha exibida: o resultado não pode depender da ordem das linhas
+# ---------------------------------------------------------------------------
+
+def test_montar_mes_empate_vence_a_maior_nota_em_qualquer_ordem():
+    """Duas faturas no mesmo mês, mesma competência e mesma chegada: antes a exibida era a que
+    viesse por último do Snowflake. Agora vence a maior NOTA_FISCAL (critério do stg_14)."""
+    projetos = _df_projetos([('Usina A', 'A-01', 'CPFL', 10, 'FW')])
+    linhas = [
+        {'ACRONIMO': 'A-01', 'NOTA_FISCAL': '111', 'FONTE': 'MONITORAMENTO', 'MES_REF_FW': '2026-05-01',
+         'DATA_REFERENCIA': '2026-06-05', 'DATA_CHEGADA': '2026-06-05'},
+        {'ACRONIMO': 'A-01', 'NOTA_FISCAL': '222', 'FONTE': 'MONITORAMENTO', 'MES_REF_FW': '2026-05-01',
+         'DATA_REFERENCIA': '2026-06-05', 'DATA_CHEGADA': '2026-06-05'},
+    ]
+    for ordem in (linhas, linhas[::-1]):
+        r = _por_acronimo(monitor.montar_mes(_df_refat(ordem), projetos, 2026, 6, hoje=HOJE_JUL))['A-01']
+        assert r['NFF'] == '222' and r['Faturas no Mês'] == 2
+
+
+def test_refaturamento_empate_na_chegada_independe_da_ordem():
+    """A exibida é substituída e há DUAS versões válidas da mesma competência chegando no mesmo
+    dia: a troca também desempata pela ordem padrão (aqui, a maior nota)."""
+    projetos = _df_projetos([('Usina A', 'A-01', 'CPFL', 10, 'FW')])
+    linhas = [
+        {'ACRONIMO': 'A-01', 'NOTA_FISCAL': '100', 'FONTE': 'MONITORAMENTO', 'MES_REF_FW': '2026-05-01',
+         'DATA_REFERENCIA': '2026-06-10', 'DATA_CHEGADA': '2026-06-10'},               # sem NFF ativa
+        {'ACRONIMO': 'A-01', 'NOTA_FISCAL': '200', 'FONTE': 'FW_SUPLEMENTO', 'MES_REF_FW': '2026-05-01',
+         'DATA_REFERENCIA': '2026-06-05', 'DATA_CHEGADA': '2026-06-08', 'FATURA_VALOR': 10.0},
+        {'ACRONIMO': 'A-01', 'NOTA_FISCAL': '300', 'FONTE': 'FW_SUPLEMENTO', 'MES_REF_FW': '2026-05-01',
+         'DATA_REFERENCIA': '2026-06-05', 'DATA_CHEGADA': '2026-06-08', 'FATURA_VALOR': 10.0},
+    ]
+    for ordem in (linhas, linhas[::-1], [linhas[1], linhas[0], linhas[2]]):
+        r = _por_acronimo(monitor.montar_mes(_df_refat(ordem), projetos, 2026, 6, hoje=HOJE_JUL))['A-01']
+        assert r['NFF'] == '300'

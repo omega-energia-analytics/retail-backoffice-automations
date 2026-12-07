@@ -96,13 +96,16 @@ model_parameters:
     workbook_name: usinas_atual.xlsx
 
   queries:
+    # pagamentos, pagamentos_installment e pagamentos_usinas: SEM consumidor neste repo desde
+    # 07/12/2026. Eram do monitor de NFF (a recortada e o fallback de duas queries), que passou a
+    # ler a V_MONITOR_NFF (chave monitor_nff abaixo); a regra delas está nas etapas stg_04 a
+    # stg_06 do dbt. Ficam até um commit de limpeza.
     pagamentos: stg_pagamentos.sql
     pagamentos_installment: stg_pagamentos_installment.sql
-    # Pagamentos recortados nas notas das usinas, numa leitura só da AP_ORACLE_VIEW.
-    # Exclusiva do monitor de NFF — as duas chaves acima continuam servindo a lambda
-    # monitoramento_cusd e o main_pagamento_usinas.py, que precisam da AP inteira,
-    # e seguem sendo o fallback do monitor. Ver o header do .sql.
     pagamentos_usinas: stg_pagamentos_usinas.sql
+    # Monitor de NFF: a base inteira (antigo df_merged, uma linha por nota) pronta na view
+    # dbt V_MONITOR_NFF. Ver o header do .sql e monitor_nff_app/monitor.py::carregar_base.
+    monitor_nff: stg_v_monitor_nff.sql
     fattureweb_usinas: stg_fattureweb_usinas.sql
     fattureweb_faturamento: stg_fattureweb_faturamento.sql
     cusd_monitoring: stg_cusd_monitoring.sql

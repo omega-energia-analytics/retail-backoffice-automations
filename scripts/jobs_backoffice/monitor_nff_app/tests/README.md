@@ -5,6 +5,16 @@ SQLite**, sem rede: nada aqui toca Snowflake, Microsoft Graph nem o
 `controle_nff.db`/`settings.json` reais do usuário (tudo é redirecionado pra
 `tmp_path`).
 
+> **Desde 07/12/2026 a base vem pronta da `V_MONITOR_NFF` (dbt).** As regras que a montavam em
+> pandas — de/para de UC por endereço, as duas cascatas de data, o 2º passe de chave, a leitura de
+> pagamentos, o dedup do FattureWeb por nota — saíram do `monitor.py`, e os 31 testes delas saíram
+> daqui. Elas viraram as etapas
+> `stg_02` a `stg_12` do repo `serena-analytics/retail-backoffice`, protegidas pela suíte da view
+> (`tests/v_monitor_nff`: 8 invariantes e 7 monitores) e pela do `monitor_nff_historico`. As seções
+> abaixo continuam sendo **o porquê** de cada regra, com os casos reais; cada uma diz onde a regra
+> mora hoje. Aqui ficaram a regra do painel (pagamento, refaturamento, recorte do mês, prazo, Em
+> aberto) e a leitura/tipagem da view.
+
 ## Como rodar
 
 A partir de `scripts/jobs_backoffice/monitor_nff_app/`:
@@ -22,10 +32,13 @@ O `conftest.py` insere o diretório do app no `sys.path` pra suportar os imports
 |---|---|---|
 | `test_config.py` | `config.get/set_many/como_dict` | Cascata de prioridade **env > settings.json > default**; valores `""`/`None` ignorados; settings.json corrompido não derruba o app; `set_many` cria pasta e faz merge sem sobrescrever com `None`. |
 | `test_db.py` | `db.*` (SQLite) | `INSERT OR IGNORE` não conta nem sobrescreve NFF duplicada; `init_db` cria pasta+tabela; `nffs_existentes` retorna `set`; `listar_todas` ordena por `data_envio` desc. |
-| `test_monitor.py` | `monitor._to_naive`, `_fmt_uc`, `_status`, `_dias_para_vencer`, `montar_mes`, `listar_meses`, `_prep_pag`, `_prep_inst`, `_carregar_pagamentos` | `_to_naive`: remove timezone (regressão AP_ORACLE_VIEW tz-aware), `dayfirst`, inválidos viram `NaT`. `_fmt_uc`: tira `.0` de float, preserva string, `NaN`→`None`. `_status`: Chegou / Chegou atrasada / Pendente / Atrasada (incl. limites `<=` e `>=` hoje). `_dias_para_vencer`: sinal correto e `None` se já chegou. `montar_mes`: recorta o mês pedido **pela `DATA_CHEGADA`** (default = corrente), `Data Esperada` relativa ao mês escolhido, status medido contra hoje (fatura de mês passado que não chegou → Atrasada), `Pago` combina as **três** fontes (AP_PAYMENTS + monitoramento + status da parcela do Oracle) com a precedência certa, `Competência`/`Faturas no Mês`/`NFF Adicionais` preenchidas, `Valor Oracle`/`Divergência Valor` expõem as duas pontas do valor (e ficam vazias quando a fatura não está no Oracle), e mês sem nenhuma fatura não estoura. `listar_meses`: inclui o mês corrente e ordena desc. |
+| `test_monitor.py` | `monitor._to_naive`, `_fmt_uc`, `_fmt_nf`, `_nf_key`, `_dinheiro`, `_status`, `_dias_para_vencer`, `pagamento_efetivo`, `marcar_substituidas`, `montar_mes`, `montar_em_aberto`, `listar_meses`, `_preparar_view`, `carregar_base` | `_preparar_view`/`carregar_base` (conector falso): datas da view (`datetime.date`) viram datetime, dinheiro (`Decimal`) vira float, **uma** leitura com timeout, a conexão fecha, sem acesso à view o erro cita a role `_RO`, e o SELECT do `stg_v_monitor_nff.sql` tem toda coluna que o app lê. Desempate: a linha exibida e a troca do refaturamento não dependem da ordem das linhas. `_to_naive`: remove timezone (regressão AP_ORACLE_VIEW tz-aware), `dayfirst`, inválidos viram `NaT`. `_fmt_uc`: tira `.0` de float, preserva string, `NaN`→`None`. `_status`: Chegou / Chegou atrasada / Pendente / Atrasada (incl. limites `<=` e `>=` hoje). `_dias_para_vencer`: sinal correto e `None` se já chegou. `montar_mes`: recorta o mês pedido **pela `DATA_CHEGADA`** (default = corrente), `Data Esperada` relativa ao mês escolhido, status medido contra hoje (fatura de mês passado que não chegou → Atrasada), `Pago` combina as **três** fontes (AP_PAYMENTS + monitoramento + status da parcela do Oracle) com a precedência certa, `Competência`/`Faturas no Mês`/`NFF Adicionais` preenchidas, `Valor Oracle`/`Divergência Valor` expõem as duas pontas do valor (e ficam vazias quando a fatura não está no Oracle), e mês sem nenhuma fatura não estoura. `listar_meses`: inclui o mês corrente e ordena desc. |
 | `test_quick_invoices.py` | `quick_invoices.*` (tela QuickInvoices Usinas) e as funções novas de `app/quick_invoices_log.py` | `validar_dias`/`validar_data_fim`: 1–365 e AAAA-MM-DD, vazio = hoje. `montar_in_sql`: só dígitos entram no SQL do Oracle. `classificar`: três status (`Nova` / `Já no Oracle` / `Processada`), Oracle manda sobre o log; sem Oracle cai no log; só versão cancelada no Oracle fica `Nova`; chave normalizada (`047744547` = `47744547.0`). `montar_linhas`: seleção padrão = só `Nova` sem alerta e sem cancelada no Oracle, `Processada` traz data/hora e quem enviou, alertas (campo vazio/valor zerado), JSON sem NaN. `validar_envio`: barra seleção vazia, id de outra busca e **mais de 100 linhas** (limite da aba NFFs); reenviar o que já foi processada é permitido. `nffs_lancadas`/`ler_logs_locais`: índice por NFF do run mais recente, dedupe por `run_id`, corte por data pelo nome do arquivo, JSON corrompido ignorado. `registrar_run` devolve `ok`/`pendente`/`falhou`. Não cobre Snowflake, SharePoint nem Excel (teste manual: ver README do app). |
 
 ### Cascata de pagamento (3 degraus)
+
+*Regra no app (`pagamento_efetivo`); as três colunas chegam da view (etapas `stg_05`, `stg_02` e
+`stg_06`).*
 
 `Pago` é um **OR** de três fontes, nunca um AND — elas divergem nos dois sentidos. A precedência
 define de qual sai a `Data Pagamento`, e `Fonte Pagamento` registra qual respondeu:
@@ -44,6 +57,11 @@ já pagas). Os testes cobrem: pago só pela parcela, parcela 'Não paga' segue a
 anterior preservado).
 
 ### De/para de UC por endereço (`_depara_uc_por_endereco`)
+
+*Desde 07/12/2026 no dbt: `stg_09_depara_uc_endereco` (o cadastro é a `stg_08`). Os 7 testes das
+salvaguardas abaixo (`test_depara_endereco_*`) saíram com a função, e a suíte da view não tem sinal
+específico delas: a garantia hoje é o cruzamento com o app antigo. Mexer na `stg_09` pede um
+invariante novo antes.*
 
 Terceira fonte do de/para `UC → ACRONIMO`, depois de (1) `monitoramento_hist_usina` e (2)
 aprendizado do próprio `df_merged`. Resolve **UC que troca de código na distribuidora**: a CPFL
@@ -81,6 +99,9 @@ endereços ambíguos descartados. No painel de julho/2026 isso tira **9 das 11 u
 falso "Atrasada" — sobram SP-ATN-01 e SP-ATN-02, pela salvaguarda 1.
 
 ### Duas cascatas de data (`_cascata_datas`)
+
+*Desde 07/12/2026 no dbt: `stg_07_faturas_cruzadas` (âncora) e `stg_10_suplemento_fw` (suplemento);
+o invariante `CASCATA_INCOERENTE` da suíte refaz as duas a partir dos degraus publicados na view.*
 
 `DATA_REFERENCIA` e `DATA_CHEGADA` respondem perguntas **diferentes** e antes compartilhavam a
 mesma resposta (`Data Chegada` era literalmente a `DATA_REFERENCIA`):
@@ -157,6 +178,9 @@ a partir de 12/2025). Some a partir de 12/2025.
 
 ### 2º passe de chave (`_nf_key` / `_completar_por_chave_normalizada`)
 
+*Desde 07/12/2026 no dbt: `stg_12_chave_normalizada`, com a macro `nf_key` (mesma regra do
+`_nf_key`, que continua no app para o Quick Invoices e os KPIs).*
+
 A NFF passa por float em algum ponto do caminho (ganha `.0`, perde o zero à esquerda) e as pontas
 **não sujam igual**, então o merge exato às vezes não acha a nota — ou acha a errada. Caso real
 (GO-MNU-01, jun/2026): o monitoramento guarda `194412037`, e no Oracle esse número exato é uma
@@ -164,7 +188,9 @@ nota **Cancelada de valor 0**; a nota boa, paga, está como `194412037.0`.
 
 `_nf_key` trata `42937901.0`, `042937901` e `42937901` como a mesma nota. O merge exato continua
 mandando — o 2º passe só preenche o que ficou vazio, então é estritamente aditivo. Duas
-salvaguardas, ambas testadas:
+salvaguardas, testadas aqui até 06/12/2026 (`test_completar_*`). A `stg_12` mantém as duas, mas a
+suíte da view **não tem sinal específico** para elas: a garantia hoje é o cruzamento com o app
+antigo (base idêntica em 07/12/2026). Mexer na `stg_12` pede um invariante novo antes.
 
 1. **Só disputa a chave quem informa algo.** Linha de origem sem nenhuma das colunas de interesse
    não candidata. É o que resolve a GO-MNU-01: a nota Cancelada não tem pagamento nem status de
@@ -183,6 +209,11 @@ alimenta a cascata de `DATA_REFERENCIA`, e completá-la **moveria faturas de mê
 seria aditivo, e é decisão separada.
 
 ### Leitura de pagamentos: uma query recortada (`_carregar_pagamentos`)
+
+*Histórico (05/08/2026 a 06/12/2026). Desde 07/12/2026 o recorte é a etapa
+`stg_04_pagamentos_usinas` do dbt, e o app não lê mais pagamento direto: nem a recortada, nem o
+fallback de duas queries descrito no fim desta seção. `_prep_pag`, `_prep_inst` e
+`_carregar_pagamentos` saíram do `monitor.py` (viraram `stg_05` e `stg_06`).*
 
 O startup do app demorava porque a `AP_ORACLE_VIEW` era lida **duas vezes, inteira**. Medido em
 05/08/2026:
@@ -239,7 +270,7 @@ Casos cobertos, e o que cada um protege:
 | valores divergentes | as duas colunas saem preenchidas, `Divergência Valor` = FW − Oracle (11.616,45), e o `Pago` continua sendo reportado — a divergência **informa**, não invalida o pagamento |
 | valores iguais | diferença `0.0`, pra UI não marcar ⚠ em fatura correta |
 | sem `FATURA_VALOR` na base | fatura ainda não lançada no Oracle (ou fixture antiga sem a coluna) sai com as duas vazias, **não** como divergência do total inteiro — senão todo mês novo apareceria vermelho |
-| total do FW em texto BR (`'19.142,04'`) | a divergência é calculada (11.616,45) e o `Total Fatura` exibido continua o texto da fonte. É como o dado chega de verdade — os casos acima usam float e por isso passavam enquanto, em produção, `pd.to_numeric` devolvia `NaN` e a divergência nunca aparecia |
+| total do FW em texto BR (`'19.142,04'`) | a divergência é calculada (11.616,45) e o `Total Fatura` exibido continua o texto da fonte. Era como o dado chegava até 06/12/2026 — os casos acima usam float e por isso passavam enquanto, em produção, `pd.to_numeric` devolvia `NaN` e a divergência nunca aparecia. Desde a view o total chega float (`test_montar_mes_sobre_a_view_tipada`); o texto BR segue aceito |
 
 `_dinheiro` tem teste próprio com os formatos que a conversão precisa aceitar: `'32810,15'`,
 `'1.234,56'`, `'0,0'`, `'7525.59'`, float, e vazio/ilegível virando `NaN`.
@@ -264,16 +295,16 @@ salvaguarda 1 do `_completar_por_chave_normalizada` só deixa disputar a chave q
 das colunas pedidas, e `FATURA_VALOR` vem preenchido em **toda** linha de AP — inclusive na nota
 Cancelada do GO-MNU-01, hoje eliminada justamente por não ter pagamento nem parcela. Na mesma
 chamada ela voltaria à disputa, a chave viraria ambígua e o pagamento que hoje é recuperado se
-perderia. Há teste para as duas formas, provando a diferença. Em chamada própria o pior caso fica
-contido no valor: chave ambígua descarta o **valor** (fica `—`, investigável) sem tocar na data.
+perderia. Havia teste para as duas formas, provando a diferença (saiu com a função em 07/12/2026;
+a separação continua na `stg_12`). Em chamada própria o pior caso fica contido no valor: chave
+ambígua descarta o **valor** (fica `—`, investigável) sem tocar na data.
 
 ## Fora de cobertura (por enquanto)
 
-- **`carregar_base()` / `consultar_faturas()`** — orquestram Snowflake + Graph
-  (rede + VPN). Exigiriam mocks pesados; ficam pra um passo de integração
-  separado. O recorte de mês em si (`montar_mes`/`listar_meses`) foi extraído
-  como função pura justamente pra ser testável sem rede. A leitura de pagamentos
-  saiu dessa lista: `_carregar_pagamentos` é testada com `read_sql` falso.
+- **A conexão de verdade** (`_init_connections`: SSO no navegador + VPN) e o
+  `consultar_faturas()` (Snowflake + Graph). O `carregar_base()` saiu dessa lista
+  em 07/12/2026: com a base numa leitura só, ele é testado com um conector falso
+  (`_CursorFalso`/`_ConnFalsa`). A regra da base em si é testada no dbt.
 - **`api.py`** (camada pywebview) e **`main.py`** (bootstrap da janela).
 
 > Nota: `_fmt_uc`, `_status` e `_dias_para_vencer` eram funções aninhadas dentro

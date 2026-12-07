@@ -15,10 +15,11 @@ serve para quem só quer *olhar*, não dá para filtrar, e não tem como exporta
 Daí este app. E a diferença real não é a interface: é que **uma fatura "não chegou" quase nunca
 significa que ela não chegou**. Significa que ela chegou por um caminho que a fonte principal não
 enxerga, ou que o número da nota está escrito diferente nas duas pontas, ou que o pagamento entrou
-por outra porta do Oracle. Quase todo o código de [`monitor.py`](monitor.py) é sobre isso — e é o
-que está documentado, com números de casos reais, em
-[`tests/README.md`](tests/README.md). **Leia esse arquivo antes de mexer na lógica**; aqui está a
-arquitetura, a operação e as decisões de projeto.
+por outra porta do Oracle. Quase toda a regra que monta a base é sobre isso. Desde 07/12/2026 ela
+mora no dbt, na view `V_MONITOR_NFF` (ver *Fontes de dados*), e o [`monitor.py`](monitor.py) ficou
+com a regra do painel. O porquê de cada regra, com números de casos reais, continua em
+[`tests/README.md`](tests/README.md). **Leia esse arquivo antes de mexer na lógica**, aqui ou no
+dbt; aqui está a arquitetura, a operação e as decisões de projeto.
 
 ## Arquitetura
 
@@ -26,7 +27,8 @@ arquitetura, a operação e as decisões de projeto.
 main.py     → sobe a janela pywebview, aponta pra ui/index.html, injeta a Api como js_api
 api.py      → classe Api: cada método é chamado do JS e devolve {"ok": bool, "data"|"error"}
               guarda o CACHE da base (o pedaço caro)
-monitor.py  → o pipeline de dados (pandas puro + as queries). É onde vive a regra de negócio.
+monitor.py  → lê a base pronta (V_MONITOR_NFF) e aplica a regra do PAINEL: Pago, recorte do mês,
+              Status, linha exibida, prazo. Pandas puro. A regra da BASE mora no dbt (ver Fontes)
 db.py       → SQLite local: controle_nff (NFFs enviadas pro Oracle) + historico_fatura
               (o que mudou no painel ao longo do tempo)
 config.py   → caminhos portáveis: env var > settings.json > default (~/Faturas Oracle/)
@@ -43,49 +45,78 @@ Não há servidor nem porta: o `pywebview` embute o WebView do sistema e o JS ch
 
 ### Fontes de dados
 
-Quatro queries, todas resolvidas pelo `conf_cusd_invoices.yml` (nome lógico → arquivo em `sql/`),
-todas em `RETAIL_PROD.BACKOFFICE`:
+Desde 07/12/2026 é **uma leitura só**: a view dbt `RETAIL_PROD.BACKOFFICE.V_MONITOR_NFF`, pela
+chave `monitor_nff` do `conf_cusd_invoices.yml` ([`stg_v_monitor_nff.sql`](../../sql/stg_v_monitor_nff.sql),
+colunas explícitas). Ela é o antigo `df_merged` pronto, uma linha por nota (~2.400), e o
+`carregar_base()` só tipa as colunas (`_preparar_view`: datas para datetime, dinheiro para float).
+Quem usa o app precisa da role `RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO`.
 
-| Nome lógico | Fonte | Papel |
-|---|---|---|
-| `job_monitoramento` | `USINAS_GERACAO` (dbt) | **âncora**: é a única fonte que amarra nota → acrônimo da usina. Traz também o `PAGAMENTO`, 2º degrau da cascata de pagamento. Desde 15/10/2026 (PROD em 28/10); antes era a `MONITORAMENTO_CUSD_AWS` (lambda), que parou de ser atualizada em 26/11/2026 |
-| `pagamentos_usinas` | `V_AP_ORACLE_NOVO_PIPE` | as **duas** portas de pagamento do Oracle (`PAYMENT_DATE` e status da parcela), mais valor, data e status da NFF, numa leitura só. Desde 09/09/2026; antes era a `AP_ORACLE_VIEW` (legado) |
-| `fattureweb_usinas` | `V_FATTUREWEB_USINAS` (novo pipe) | apresentação, competência, emissão, vencimento, total, UC, **endereço**. Desde 30/11/2026; antes era a `RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS` |
-| `hist_usina_livia` | `V_MONITORAMENTO_HIST_USINA` | cadastro de usinas — de/para UC → acrônimo |
+A view mora no repo `serena-analytics/retail-backoffice` (modelo `v_monitor_nff`; a regra de cada
+coluna está em `models/schemas/v_monitor_nff.yml`) e lê as mesmas fontes que o app lia:
+`USINAS_GERACAO` (âncora nota → acrônimo), `V_FATTUREWEB_USINAS`, `V_AP_ORACLE_NOVO_PIPE`,
+`V_MONITORAMENTO_HIST_USINA` (cadastro, de/para UC) e `MAPA_USINAS` (usina nova chega no
+FattureWeb com `CLIENTE_APELIDO` nulo, e é a UC do mapa que a mantém no universo — caso das Rio
+Quente). Por dentro ela reaproveita as etapas do `monitor_nff_historico`, que são o port em SQL do
+que este app fazia em pandas até 06/12/2026:
 
-A `MAPA_USINAS` não é query própria, mas entra como filtro dentro da `fattureweb_usinas` e da
-`pagamentos_usinas`: usina nova chega no FattureWeb com `CLIENTE_APELIDO` nulo, e é a UC cadastrada
-no mapa que a mantém no universo (caso das Rio Quente).
+| Regra (como se chamava no app) | Etapa no dbt |
+|---|---|
+| âncora nota → acrônimo (query `job_monitoramento`) | `stg_02_faturas_monitoramento` |
+| FattureWeb, uma linha por nota (query `fattureweb_usinas` + dedup) | `stg_03_fattureweb_usinas` |
+| pagamento e parcela do Oracle (query `pagamentos_usinas`, `_prep_pag`, `_prep_inst`) | `stg_04` a `stg_06` |
+| as duas cascatas de data (`_cascata_datas`) | `stg_07_faturas_cruzadas` (âncora) e `stg_10` (suplemento) |
+| de/para de UC: cadastro e endereço (query `hist_usina_livia`, `_depara_uc_por_endereco`) | `stg_08`, `stg_09` |
+| suplemento FW+Oracle | `stg_10_suplemento_fw` |
+| âncora + suplemento numa base só | `stg_11_faturas_unificadas` |
+| 2º passe de chave normalizada (`_completar_por_chave_normalizada`) | `stg_12_chave_normalizada` |
 
-Há ainda uma 5ª leitura, só informativa: `_ler_carga_fw` pega o `MAX(UPLOADED_AT)` dos últimos 7
+**Regra da base mudou? Muda no dbt**, com a suíte da view (`tests/v_monitor_nff`, invariantes e
+monitores) antes do build. Aqui ficaram `pagamento_efetivo`, `marcar_substituidas`, `listar_meses`,
+`montar_mes` e `montar_em_aberto`. As etapas `stg_13` a `stg_15` são o `montar_mes` em SQL (para o
+histórico mensal do dbt); o desempate da linha exibida tem que ser o mesmo nos dois lados (ver
+*Desempate da linha exibida*).
+
+**Sem fallback, de propósito.** Se a view falhar (permissão, build quebrado), o `carregar_base()`
+levanta erro com a role a pedir, em vez de abrir com uma regra diferente da validada. As chaves
+antigas `pagamentos`, `pagamentos_installment` e `pagamentos_usinas` ficaram sem consumidor neste
+repo (o conf diz isso); `job_monitoramento`, `fattureweb_usinas` e `hist_usina_livia` continuam
+servindo outros jobs.
+
+Há ainda uma 2ª leitura, só informativa: `_ler_carga_fw` pega o `MAX(UPLOADED_AT)` dos últimos 7
 dias na `CONSUME_PROD.FATTUREWEB.CONSUMPTION_BILL_HISTORY_API` para o selo "última carga do
 FattureWeb" (UTC convertido para BRT). Falhou, o selo some e o monitor segue.
 
-Nenhuma das quatro filtra data no servidor: a base vem inteira e o recorte de mês é feito em memória
-(ver cache, abaixo).
+A view não filtra data: a base vem inteira e o recorte de mês é feito em memória (ver cache, abaixo).
+A carga leva ~13–16 s no `SERENA_WH_XS` (medido sem cache de resultado em 07/12/2026; as 4 queries
+antigas levavam ~12–14 s).
 
-> O **Quick Invoices** (`app/create_quick_invoices.py`) **não** usa a âncora acima: desde 23/11/2026
-> ele lê a `MONITORAMENTO_CUSD_NOVO_PIPE` (réplica da lambda no Prefect 3, `stg_cusd_monitoring.sql`)
-> mais o suplemento do FattureWeb. São duas fontes de nota diferentes para dois consumidores
-> diferentes — mexeu numa, confira a outra.
+> O **Quick Invoices** (`app/create_quick_invoices.py`) **não** usa a âncora da view: desde
+> 23/11/2026 ele lê a `MONITORAMENTO_CUSD_NOVO_PIPE` (réplica da lambda no Prefect 3,
+> `stg_cusd_monitoring.sql`) mais o suplemento do FattureWeb. São duas fontes de nota diferentes
+> para dois consumidores diferentes — mexeu numa, confira a outra.
 
-O que a `pagamentos_usinas` filtra é **escopo**, não período. Ela existe porque a `AP_ORACLE_VIEW`
-(legado) era lida duas vezes e inteira — 1.004.303 + 975.691 linhas para usar 1.113 (medido em
-05/08/2026) — e a view era `materialized='view'` sobre três `QUALIFY ROW_NUMBER()`, logo era
-recalculada duas vezes por abertura. Era esse o gargalo do startup. O recorte é pelas notas que o
-monitor consegue casar (`USINAS_GERACAO` ∪ `V_FATTUREWEB_USINAS` dos consórcios GD ou de UC do
-`MAPA_USINAS`), pela chave normalizada do `_nf_key`. Na view nova a NFF não é grão único (nota
-relançada vem como uma linha `Cancelada` e outra válida), então a query deduplica preferindo a não
-cancelada. Detalhe e números no header do [`stg_pagamentos_usinas.sql`](../../sql/stg_pagamentos_usinas.sql)
-e em [`tests/README.md`](tests/README.md).
+#### Mudanças visíveis da troca (07/12/2026)
 
-> As chaves antigas `pagamentos` / `pagamentos_installment` continuam no conf como **fallback** — se
-> a recortada falhar, `_carregar_pagamentos` volta ao caminho de duas queries em vez de deixar o
-> monitor sem pagamento. Desde 30/11/2026 as duas também leem a `V_AP_ORACLE_NOVO_PIPE`. O
-> `stg_pagamentos.sql` não ganhou o recorte porque era compartilhado com a lambda `monitoramento_cusd`
-> e com o `main_pagamento_usinas.py`; hoje, neste repo, só o monitor lê essas duas chaves. Ainda
-> assim, o fallback lê a AP inteira de propósito: ele existe para quando o recorte falha, e recortá-lo
-> o faria depender das mesmas tabelas (`USINAS_GERACAO`, `V_FATTUREWEB_USINAS`, `MAPA_USINAS`).
+Validada contra o `carregar_base()` antigo em RETAIL_PROD: mesmas 2.416 linhas e as mesmas 3.444
+linhas de painel em 42 meses. Em aberto, o texto do Resumo e os dois KPIs do observability saíram
+idênticos (o KPI 1 conferido com um log sintético de 446 notas, porque o log real fica no
+SharePoint). O que muda:
+
+- **2ª via no FattureWeb.** A mesma nota com duas faturas (64 notas no histórico, nenhuma nos
+  últimos 3 meses na data da troca). A view exibe a via **mais recente** (`DATA_INSERCAO`) e lista as
+  outras em `OUTRAS_VIAS_FW`, que o painel ainda não mostra; antes a via exibida dependia da ordem
+  das linhas. Efeito: `Fatura ID` de 22 usina-mês entre 2024-07 e 2026-06, e uma nota de COELBA
+  (competência 01/2025) cuja via mais recente tem total zero passou a sair como **Zerada** (o card
+  daquele mês muda, e o histórico de cada máquina grava uma alteração de `Total Fatura` dela na 1ª
+  abertura).
+- **`Total Fatura` virou número**: a coluna mostra `R$ 32.810,15` em vez do texto cru `32810,15`, e
+  o export para Excel sai numérico. O histórico não vê mudança: o `db._num` já normalizava as duas
+  formas (conferido: 3.443 de 3.444 faturas gravariam o mesmo texto; a outra é a nota acima).
+- **Ordem de `NFF Adicionais`** em 17 usina-mês: as mesmas notas, em outra ordem, porque a ordem das
+  linhas da base mudou (o `.sql` ordena por fonte, acrônimo, chegada e nota).
+- **Ordem das tabelas dos KPIs** (observability): linhas da mesma usina, mês e status (ou origem)
+  agora saem em ordem de NFF; antes saíam na ordem da base, que mudou (no KPI 2, 2 linhas de 2026
+  mudariam de lugar sem esse desempate). Contagens e conteúdo iguais.
 
 ## Decisões de projeto (e por quê)
 
@@ -111,15 +142,16 @@ Consequências que você precisa saber:
 
 ### O cache: base cara, recorte barato
 
-`carregar_base()` conecta, roda as 4 queries e devolve a base inteira. `montar_mes()` fatia um mês
-dessa base, em pandas puro, sem rede. A `Api` guarda o resultado de `carregar_base()` em memória.
+`carregar_base()` conecta, lê a `V_MONITOR_NFF` e devolve a base inteira. `montar_mes()` fatia um
+mês dessa base, em pandas puro, sem rede. A `Api` guarda o resultado de `carregar_base()` em memória.
 
 Isso não é micro-otimização: **conectar reautentica no navegador**. Sem o cache, trocar o mês no
-seletor abriria uma aba de login e re-rodaria as 4 queries para olhar *os mesmos dados* em outro mês. O
+seletor abriria uma aba de login e releria a view para olhar *os mesmos dados* em outro mês. O
 botão de recarregar (`force_refresh=True`) é o único caminho para bater no Snowflake de novo.
 
-Se você adicionar algo ao pipeline, respeite a divisão: **rede em `carregar_base()`, regra de mês em
-`montar_mes()`**. Foi o que permitiu testar a regra de negócio inteira sem mock de Snowflake.
+Se você adicionar algo ao pipeline, respeite a divisão: **regra da base no dbt (a view), rede em
+`carregar_base()`, regra de mês em `montar_mes()`**. Foi o que permitiu testar a regra do painel
+inteira sem mock de Snowflake.
 
 ### O export é o retrato da tela, e a aba `Info` diz de qual
 
@@ -175,15 +207,17 @@ Decisões que não são óbvias:
   `sim`/`nao` e dinheiro vira sempre `1234.56`. Sem isso, ruído de ponto flutuante
   (`19142.039999999997`) viraria mudança a cada carga. Um centavo de diferença continua sendo
   mudança — a divergência FW × Oracle é real e é justamente o que se quer ver.
-- **`Total Fatura` chega do FattureWeb como TEXTO em formato brasileiro** (`'32810,15'`), enquanto
+- **`Total Fatura` chegava do FattureWeb como TEXTO em formato brasileiro** (`'32810,15'`), enquanto
   `Valor Oracle` chega como float. São a mesma grandeza e precisam virar a mesma coisa antes de
   comparar (`db._num`, que também trata o separador de milhar `'1.234,56'`). Sem isso `'7575,1'` e
   `'7575,10'` contariam como mudança, e a tela mostrava o texto cru porque `Number('32810,15')` é
   `NaN` no JS. No `monitor.py` a armadilha é a mesma: `pd.to_numeric('32810,15')` também é `NaN`, e
   por isso a `Divergência Valor` nunca era calculada fora dos testes (que montam o total como float).
-  Lá a conversão é `monitor._dinheiro`, mesma regra do `db._num`. É a mesma família de armadilha que
-  as datas (ver *Datas: nenhuma fonte concorda com a outra*): **nada aqui garante que uma coluna
-  tenha o tipo que o nome sugere.**
+  Lá a conversão é `monitor._dinheiro`, mesma regra do `db._num`. Desde 07/12/2026 o total chega
+  **numérico** da `V_MONITOR_NFF` e a tela passou a formatá-lo em R$; foi a normalização do `db._num`
+  que fez a troca de tipo não virar "valor alterado" em todo o histórico. É a mesma família de
+  armadilha que as datas (ver *Datas: nenhuma fonte concorda com a outra*): **nada aqui garante que
+  uma coluna tenha o tipo que o nome sugere.**
 - **`Divergência Valor` fica fora dos campos vigiados**: é derivado de `Total Fatura` e
   `Valor Oracle`, então registrá-lo duplicaria toda mudança de valor.
 - **A gravação roda no `_base()`, não no `carregar_faturas()`.** Precisa cobrir todos os meses da
@@ -205,9 +239,10 @@ O rodapé da aba mostra onde o arquivo mora (`~/Faturas Oracle/controle_nff.db`)
 
 ### Toda fonte nova entra como degrau, nunca como substituição
 
-O padrão de todo o `monitor.py`: a fonte que já existia continua mandando, e a nova só preenche o
-que ficou vazio (`fillna`, ou escrita condicionada a `isna()`). Vale para pagamento (3 degraus),
-data (2 cascatas), de/para de UC (3 fontes), chave de nota (2 passes).
+O padrão de todo o pipeline: a fonte que já existia continua mandando, e a nova só preenche o
+que ficou vazio (`fillna`, ou escrita condicionada a `isna()`). Vale para pagamento (3 degraus,
+`pagamento_efetivo` aqui), data (2 cascatas), de/para de UC (3 fontes) e chave de nota (2 passes) —
+essas três no dbt desde 07/12/2026, com a mesma regra (`COALESCE` no lugar do `fillna`).
 
 Por que: as saídas deste app vão para reunião e para planilha de acompanhamento. Uma mudança que
 altera linha que já estava certa é ruído que ninguém consegue auditar. Assim, o pior caso de um
@@ -235,7 +270,8 @@ O `Valor Oracle` depende do **2º passe de chave**, não só do merge exato: NFF
 (`047744547` no monitoramento, `47744547` no Oracle) não casa no merge, e sem completar o valor
 nesse passe ela aparecia paga com o valor em branco. O passe do valor é uma chamada **separada** da
 do pagamento — ver a seção correspondente do [`tests/README.md`](tests/README.md), que explica por
-que juntá-los quebraria o resgate de pagamento do GO-MNU-01.
+que juntá-los quebraria o resgate de pagamento do GO-MNU-01. Desde 07/12/2026 o passe é a etapa
+`stg_12_chave_normalizada` do dbt, com a mesma separação.
 
 ### Fatura zerada: chegou, mas não há o que pagar
 
@@ -302,14 +338,27 @@ monitoramento — e exibia a versão morta como "a pagar", com a paga escondida 
 - `montar_mes` troca a linha escolhida pela versão válida **só** quando a escolhida é substituída;
   qualquer outra escolha sai idêntica. A substituída segue contada em `Faturas no Mês` e listada em
   `NFF Adicionais`.
-- `STATUS_NFF` (vem da `stg_pagamentos_usinas.sql`) alimenta a coluna nova `NFF Cancelada`: NFF
-  cancelada sem versão válida aparece como **Cancelada** (mesmo tratamento da Zerada) e sai do
-  "A pagar".
+- `STATUS_NFF` (status da NFF no Oracle; hoje vem da `V_MONITOR_NFF`, etapa `stg_04`) alimenta a
+  coluna nova `NFF Cancelada`: NFF cancelada sem versão válida aparece como **Cancelada** (mesmo
+  tratamento da Zerada) e sai do "A pagar".
 
 No mesmo dia: a `stg_pagamentos_usinas.sql` ganhou a perna `MAPA_USINAS` que a
 `stg_fattureweb_usinas.sql` já tinha. Sem ela, usina com apelido nulo no FattureWeb (Rio Quente)
 entrava no painel mas nunca tinha o pagamento buscado — a regra "mude aqui também" do header não
-tinha sido seguida em 15/10/2026.
+tinha sido seguida em 15/10/2026. (As duas pernas hoje estão nas etapas `stg_03` e `stg_04` do dbt.)
+
+### Desempate da linha exibida
+
+Quando uma usina tem mais de uma fatura no mês de chegada, `montar_mes` exibe uma e joga as outras
+em `NFF Adicionais`. A ordem é `ORDEM_LINHA_EXIBIDA`: linha do monitoramento antes da suplementar,
+depois a maior `DATA_REFERENCIA`, a maior `DATA_CHEGADA` e, desde 07/12/2026, a maior
+`NOTA_FISCAL`. Sem esse último critério, empate total (mesma fonte, competência e chegada) era
+decidido pela ordem das linhas que o Snowflake devolvia — o mesmo mês podia exibir outra nota a cada
+carga (13 usina-mês nessa situação entre 2024 e 2025, nenhum nos últimos 3 meses). A troca do
+refaturamento (`_trocar_substituidas`) usa o mesmo desempate.
+
+É a mesma ordem da etapa `stg_14_fatura_do_mes` do dbt. **Mexeu num, mexa no outro**, senão o
+histórico mensal do dbt e o painel passam a exibir notas diferentes para o mesmo usina-mês.
 
 ### Em aberto - Usinas: vencidas de todos os meses
 
@@ -436,11 +485,13 @@ de pagamento e valores batam com este painel por construção. Consequências pa
   função para os dois consumidores usarem a mesma. Mudou a cascata? Muda ali.
 - **`VENCIMENTO_FW`** (vencimento impresso na fatura, do FattureWeb) nasceu para o KPI 2 e hoje é
   dividido: o painel também o exibe (ver *Vencimento*, acima).
-- **`DATA_NFF`** (INVOICEDATE do Oracle, completada pela chave normalizada em chamada própria) existe
-  só para os KPIs; o painel não a exibe. É coluna nova e não reaproveita `DATA_INVOICE` de propósito:
-  completar `DATA_INVOICE` moveria faturas de mês na cascata.
-- Renomear ou remover colunas do `df_merged` quebra a aba KPIs — os testes dela
-  (`jobs_backoffice/tests/test_kpis_cusd.py`) carregam este `monitor.py` e pegam isso.
+- **`DATA_NFF`** (INVOICEDATE do Oracle, completada pela chave normalizada em passe próprio, hoje na
+  `stg_12`) existe só para os KPIs; o painel não a exibe. É coluna nova e não reaproveita
+  `DATA_INVOICE` de propósito: completar `DATA_INVOICE` moveria faturas de mês na cascata.
+- Renomear ou remover coluna da `V_MONITOR_NFF` quebra o painel e a aba KPIs. O
+  `stg_v_monitor_nff.sql` lista as colunas, então a falha é na carga (erro claro), não coluna vazia;
+  e dois testes conferem que o SELECT traz tudo o que se lê: `test_sql_da_view_traz_todas_as_colunas_que_o_app_usa`
+  (painel) e `test_colunas_do_kpi_estao_no_select_da_v_monitor_nff` (`COLUNAS_ESPERADAS` do `kpis.py`).
 
 ### QuickInvoices - Usinas: o notebook dentro do monitor, em dois passos
 
@@ -503,40 +554,43 @@ que as contagens fecham com o Oracle; enviar **3 linhas para uma cópia** da pla
 `MONITOR_NFF_ARQUIVO_EXCEL`) e checar a aba `NFFs`. Não teste o envio na planilha em uso: ele grava
 log de verdade e suja o KPI 1.
 
-### Quando a fonte nova não existe, o degrau se desliga
+### Leitura: a view inteira ou um erro claro
 
-No caminho de fallback (ver *Fontes de dados*), a leitura de `pagamentos_installment` está dentro
-de um `try/except` largo. Se a coluna de parcela (`STATUS_PAGAMENTO_INSTALLMENT_COD`) sumir da view
-ou faltar grant, a query falha, o app **avisa e segue** sem o 3º degrau de pagamento — em vez de
-morrer inteiro. (A mensagem de aviso no `monitor.py` ainda cita a `ap_oracle_view`, nome do legado.)
+Até 06/12/2026 a leitura tinha degraus opcionais (o fallback de pagamento, a parcela dentro de um
+`try/except` largo): fonte nova faltando desligava o degrau e o app seguia. Com a `V_MONITOR_NFF`
+não há mais leitura parcial — ou a view responde inteira, ou o `carregar_base()` levanta erro dizendo
+qual role pedir (ver *Fontes de dados*). Fonte que some lá dentro é problema do build do dbt, e a
+suíte da view é quem avisa.
 
-Mesma ideia em `montar_mes()`: colunas que podem faltar são criadas vazias antes do uso. Isso
-também é o que permite alimentar o `montar_mes()` com fixture de teste mínima.
+No `montar_mes()` a ideia antiga continua: colunas que podem faltar são criadas vazias antes do uso.
+Isso também é o que permite alimentar o `montar_mes()` com fixture de teste mínima.
 
 ### Na dúvida, a usina fica sem fatura
 
-Todo cruzamento heurístico aqui (de/para por endereço, 2º passe de chave por nota normalizada)
-descarta chave ambígua em vez de escolher uma. **Exibir o pagamento de outra fatura é muito pior
+Todo cruzamento heurístico da base (de/para por endereço, 2º passe de chave por nota normalizada —
+hoje nas etapas `stg_09` e `stg_12` do dbt) descarta chave ambígua em vez de escolher uma. **Exibir o pagamento de outra fatura é muito pior
 que exibir "sem pagamento"** — o segundo caso alguém investiga, o primeiro passa como verdade. Duas
 usinas em Morro Agudo (SP-ATN-01 e SP-ATN-02) dividem literalmente o mesmo endereço e por isso
 seguem fora do resgate por endereço; está correto que sigam.
 
 ### Datas: nenhuma fonte concorda com a outra
 
-Três armadilhas que já custaram meses de número errado, todas resolvidas em `monitor.py` e todas
-com chance de voltar:
+Três armadilhas que já custaram meses de número errado, todas resolvidas no caminho dos dados (hoje
+a maior parte no dbt) e todas com chance de voltar:
 
 1. **A `AP_ORACLE_VIEW` (legado) misturava dois formatos** na mesma coluna (`2026-05-04 11:31:08` e
    `2026-07-21T00:00:00Z`). `pd.to_datetime` sem `format` infere pela primeira linha não-nula e
    silenciosamente vira `NaT` no resto — todo pagamento recente aparecia como não pago. É o que
-   `_to_naive()` resolve, com duas passadas. A `V_AP_ORACLE_NOVO_PIPE` já entrega `PAYMENT_DATE`,
-   `INVOICEDATE` e `UPDATED_AT_PAYMENTS` como `DATE` (conferido em 07/12/2026), mas o `_to_naive()`
-   fica: a `USINAS_GERACAO` também é `DATE` e o FattureWeb segue mandando texto `dd/mm/aaaa`.
+   `_to_naive()` resolve, com duas passadas. A `V_MONITOR_NFF` entrega todas as datas como `DATE`
+   (o conector devolve `datetime.date`); o `_to_naive()` segue no `_preparar_view` para virar
+   datetime sem fuso, o tipo que o resto do `monitor.py` espera.
 2. **Competência ≠ emissão ≠ lançamento contábil ≠ chegada.** São quatro datas diferentes, e qual
-   usar depende da pergunta. O painel recorta o mês pela **chegada**; ver `_cascata_datas` e a seção
-   correspondente do [`tests/README.md`](tests/README.md).
+   usar depende da pergunta. O painel recorta o mês pela **chegada**; as cascatas que a definem
+   estão na `stg_07_faturas_cruzadas` (âncora) e na `stg_10_suplemento_fw` (suplemento), e o porquê
+   na seção correspondente do [`tests/README.md`](tests/README.md).
 3. **A NFF passa por float em algum ponto** do caminho, então a mesma nota aparece como
-   `42937901`, `42937901.0` e `042937901`. Chave de merge normalizada (`_nf_key`) resolve; a NFF
+   `42937901`, `42937901.0` e `042937901`. Chave de merge normalizada resolve: no dbt é a macro
+   `nf_key`; aqui o `_nf_key` (mesma regra) segue servindo a tela do Quick Invoices e os KPIs. A NFF
    **exibida** continua a original.
 
 ## Como rodar
@@ -552,9 +606,13 @@ python scripts\jobs_backoffice\monitor_nff_app\main.py
 ```
 
 Na primeira carga o app **abre o navegador** para o SSO do Snowflake — é esperado. O terminal
-imprime o diagnóstico de cada etapa (`[monitor] …`): quantas linhas por fonte, cobertura de cada
-degrau de data, quantas UCs o de/para cobriu, quantos projetos ficaram sem fatura no mês. **Quando
-uma usina aparecer errada no painel, é essa saída que diz em qual degrau ela se perdeu.**
+imprime o diagnóstico da carga (`[monitor] …`): linhas por fonte (`MONITORAMENTO` / `FW_SUPLEMENTO`),
+quantas têm `DATA_REFERENCIA` e `DATA_CHEGADA`, quantas notas têm 2ª via no FattureWeb e quantas
+faturas estão pagas pela parcela. **Quando uma usina aparecer errada no painel**, o degrau em que
+ela se perdeu se descobre na view: as colunas brutas de cada fonte (`DATA_APRES_FW`,
+`DATA_EMISSAO_FW`, `DATA_INVOICE`, `FONTE`, `UC`…) estão lá. As etapas `stg_xx` são `ephemeral`
+(viram CTEs dentro da view, não existem como objeto no Snowflake): para isolar uma, rode o SQL
+compilado do modelo (`dbt compile -s v_monitor_nff`) até o CTE da etapa.
 
 ### Configuração de caminhos
 
@@ -595,8 +653,8 @@ commite o `.spec`.
   aparece sem fatura. Na `MONITORAMENTO_CUSD_AWS` (a antiga âncora) essas três não subiam, e por isso
   o Quick Invoices, que lê a réplica dela, ainda as busca pelo suplemento próprio
   (`stg_cusd_invoices_suplemento.sql`).
-- **O de/para por endereço cobre a virada de UC da CPFL** (padrão ANEEL, competência 06/2026)
-  porque nenhuma tabela de de-para serve; todas foram verificadas e estão vazias (a tabela com o
+- **O de/para por endereço cobre a virada de UC da CPFL** (padrão ANEEL, competência 06/2026;
+  etapa `stg_09` do dbt) porque nenhuma tabela de de-para serve; todas foram verificadas e estão vazias (a tabela com o
   levantamento está no `tests/README.md`). Se a CPFL mudar o endereço cadastrado, esse resgate cai.
 - **Pagamento do degrau 3 (parcela) tem data aproximada** (`UPDATED_AT_PAYMENTS` da
   `V_AP_ORACLE_NOVO_PIPE`, não a data real do pagamento; a view nova não tem o `UPDATED_AT` da
@@ -605,6 +663,12 @@ commite o `.spec`.
 - **`Valor Oracle` é o valor da fatura no Oracle, não o valor pago.** É o `INVOICEAMOUNT` do
   lançamento, e o painel não tem o montante efetivamente liquidado. Uma divergência sinalizada
   merece investigação no Oracle — ela diz que as duas fontes discordam, não qual delas está certa.
-- **`api.py` e `main.py` não têm teste** (camada pywebview/bootstrap). `carregar_base()` também
-  não — precisa de rede. A regra de negócio testável foi extraída para funções puras justamente
-  por isso.
+- **Sem a `V_MONITOR_NFF`, sem painel.** Não há fallback (ver *Fontes de dados*): permissão
+  faltando ou build do dbt quebrado deixa o app sem base, com o erro na tela. Quem opera precisa da
+  role `RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO`.
+- **A 2ª via do FattureWeb ainda não aparece no painel.** A view já traz `OUTRAS_VIAS_FW` (as
+  outras faturas da mesma nota), mas o `montar_mes` não a exibe.
+- **`api.py` e `main.py` não têm teste** (camada pywebview/bootstrap). O `carregar_base()` é testado
+  com um conector falso (leitura, tipagem e o erro de permissão); a regra da base é testada no dbt,
+  pela suíte da view. A regra do painel foi extraída para funções puras justamente para ser testável
+  sem rede.

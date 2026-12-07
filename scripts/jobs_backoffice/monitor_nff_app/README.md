@@ -43,35 +43,49 @@ Não há servidor nem porta: o `pywebview` embute o WebView do sistema e o JS ch
 
 ### Fontes de dados
 
-Quatro queries, todas resolvidas pelo `conf_cusd_invoices.yml` (nome lógico → arquivo em `sql/`):
+Quatro queries, todas resolvidas pelo `conf_cusd_invoices.yml` (nome lógico → arquivo em `sql/`),
+todas em `RETAIL_PROD.BACKOFFICE`:
 
 | Nome lógico | Fonte | Papel |
 |---|---|---|
-| `job_monitoramento` | `USINAS_GERACAO` (dbt, `RETAIL_PROD`) | **âncora**: é a única fonte que amarra nota → acrônimo da usina. Desde 15/10/2026 (PROD em 28/10); antes era a `MONITORAMENTO_CUSD_AWS` (lambda) |
-| `pagamentos_usinas` | `ap_oracle_view` (`AP_PAYMENTS` + `AP_INSTALLMENTS`) | as **duas** portas de pagamento do Oracle, numa leitura só |
-| `fattureweb_usinas` | `FATTUREWEB_USINAS` | apresentação, competência, emissão, UC, **endereço** |
+| `job_monitoramento` | `USINAS_GERACAO` (dbt) | **âncora**: é a única fonte que amarra nota → acrônimo da usina. Traz também o `PAGAMENTO`, 2º degrau da cascata de pagamento. Desde 15/10/2026 (PROD em 28/10); antes era a `MONITORAMENTO_CUSD_AWS` (lambda), que parou de ser atualizada em 26/11/2026 |
+| `pagamentos_usinas` | `V_AP_ORACLE_NOVO_PIPE` | as **duas** portas de pagamento do Oracle (`PAYMENT_DATE` e status da parcela), mais valor, data e status da NFF, numa leitura só. Desde 09/09/2026; antes era a `AP_ORACLE_VIEW` (legado) |
+| `fattureweb_usinas` | `V_FATTUREWEB_USINAS` (novo pipe) | apresentação, competência, emissão, vencimento, total, UC, **endereço**. Desde 30/11/2026; antes era a `RETAIL_DEV.BACKOFFICE.FATTUREWEB_USINAS` |
 | `hist_usina_livia` | `V_MONITORAMENTO_HIST_USINA` | cadastro de usinas — de/para UC → acrônimo |
 
-Nenhuma filtra data no servidor: a base vem inteira e o recorte de mês é feito em memória (ver
-cache, abaixo).
+A `MAPA_USINAS` não é query própria, mas entra como filtro dentro da `fattureweb_usinas` e da
+`pagamentos_usinas`: usina nova chega no FattureWeb com `CLIENTE_APELIDO` nulo, e é a UC cadastrada
+no mapa que a mantém no universo (caso das Rio Quente).
 
-> O **Quick Invoices** (`app/create_quick_invoices.py`) **não** usa a âncora acima: ele lê a
-> `MONITORAMENTO_CUSD_AWS` (`stg_cusd_monitoring.sql`) mais o suplemento do FattureWeb. São duas
-> fontes de nota diferentes para dois consumidores diferentes — mexeu numa, confira a outra.
+Há ainda uma 5ª leitura, só informativa: `_ler_carga_fw` pega o `MAX(UPLOADED_AT)` dos últimos 7
+dias na `CONSUME_PROD.FATTUREWEB.CONSUMPTION_BILL_HISTORY_API` para o selo "última carga do
+FattureWeb" (UTC convertido para BRT). Falhou, o selo some e o monitor segue.
+
+Nenhuma das quatro filtra data no servidor: a base vem inteira e o recorte de mês é feito em memória
+(ver cache, abaixo).
+
+> O **Quick Invoices** (`app/create_quick_invoices.py`) **não** usa a âncora acima: desde 23/11/2026
+> ele lê a `MONITORAMENTO_CUSD_NOVO_PIPE` (réplica da lambda no Prefect 3, `stg_cusd_monitoring.sql`)
+> mais o suplemento do FattureWeb. São duas fontes de nota diferentes para dois consumidores
+> diferentes — mexeu numa, confira a outra.
 
 O que a `pagamentos_usinas` filtra é **escopo**, não período. Ela existe porque a `AP_ORACLE_VIEW`
-era lida duas vezes e inteira — 1.004.303 + 975.691 linhas para usar 1.113 (medido em 05/08/2026) —
-e a view é `materialized='view'` sobre três `QUALIFY ROW_NUMBER()`, logo era recalculada duas vezes
-por abertura. Era esse o gargalo do startup. O recorte é pelas notas que o monitor consegue casar
-(`USINAS_GERACAO` ∪ `FATTUREWEB_USINAS` dos consórcios GD), pela chave normalizada do
-`_nf_key`. Detalhe e números no header do [`stg_pagamentos_usinas.sql`](../../sql/stg_pagamentos_usinas.sql)
+(legado) era lida duas vezes e inteira — 1.004.303 + 975.691 linhas para usar 1.113 (medido em
+05/08/2026) — e a view era `materialized='view'` sobre três `QUALIFY ROW_NUMBER()`, logo era
+recalculada duas vezes por abertura. Era esse o gargalo do startup. O recorte é pelas notas que o
+monitor consegue casar (`USINAS_GERACAO` ∪ `V_FATTUREWEB_USINAS` dos consórcios GD ou de UC do
+`MAPA_USINAS`), pela chave normalizada do `_nf_key`. Na view nova a NFF não é grão único (nota
+relançada vem como uma linha `Cancelada` e outra válida), então a query deduplica preferindo a não
+cancelada. Detalhe e números no header do [`stg_pagamentos_usinas.sql`](../../sql/stg_pagamentos_usinas.sql)
 e em [`tests/README.md`](tests/README.md).
 
 > As chaves antigas `pagamentos` / `pagamentos_installment` continuam no conf como **fallback** — se
 > a recortada falhar, `_carregar_pagamentos` volta ao caminho de duas queries em vez de deixar o
-> monitor sem pagamento. E o `stg_pagamentos.sql` **não pode ganhar o recorte**: ele é compartilhado
-> com a lambda `monitoramento_cusd` (PROD) e com o `main_pagamento_usinas.py`, que precisam da AP
-> inteira.
+> monitor sem pagamento. Desde 30/11/2026 as duas também leem a `V_AP_ORACLE_NOVO_PIPE`. O
+> `stg_pagamentos.sql` não ganhou o recorte porque era compartilhado com a lambda `monitoramento_cusd`
+> e com o `main_pagamento_usinas.py`; hoje, neste repo, só o monitor lê essas duas chaves. Ainda
+> assim, o fallback lê a AP inteira de propósito: ele existe para quando o recorte falha, e recortá-lo
+> o faria depender das mesmas tabelas (`USINAS_GERACAO`, `V_FATTUREWEB_USINAS`, `MAPA_USINAS`).
 
 ## Decisões de projeto (e por quê)
 
@@ -205,7 +219,7 @@ Pagamento`, `Competência`, `Faturas no Mês`, `NFF Adicionais`, `Valor Oracle`,
 
 ### Valor da fatura: o painel mostra as DUAS pontas, não escolhe
 
-`Total Fatura` vem do FattureWeb e `Valor Oracle` (`AP_ORACLE_VIEW.INVOICEAMOUNT`) vem da mesma
+`Total Fatura` vem do FattureWeb e `Valor Oracle` (`V_AP_ORACLE_NOVO_PIPE.INVOICEAMOUNT`) vem da mesma
 fonte que responde o `Pago`. Elas **deveriam** bater e não batem: a NFF `047744547` vale
 `19.142,04` no FattureWeb e `7.525,59` no Oracle. Como o ✓ de pagamento é do Oracle e o valor
 exibido era só o do FattureWeb, a leitura natural do painel era "os 19.142,04 foram quitados" —
@@ -491,9 +505,10 @@ log de verdade e suja o KPI 1.
 
 ### Quando a fonte nova não existe, o degrau se desliga
 
-A leitura de `pagamentos_installment` está dentro de um `try/except` largo. Se a `ap_oracle_view`
-ainda não expõe as colunas de parcela (build da view não rodou), a query falha com "invalid
-identifier", o app **avisa e segue** com o comportamento anterior — em vez de morrer inteiro.
+No caminho de fallback (ver *Fontes de dados*), a leitura de `pagamentos_installment` está dentro
+de um `try/except` largo. Se a coluna de parcela (`STATUS_PAGAMENTO_INSTALLMENT_COD`) sumir da view
+ou faltar grant, a query falha, o app **avisa e segue** sem o 3º degrau de pagamento — em vez de
+morrer inteiro. (A mensagem de aviso no `monitor.py` ainda cita a `ap_oracle_view`, nome do legado.)
 
 Mesma ideia em `montar_mes()`: colunas que podem faltar são criadas vazias antes do uso. Isso
 também é o que permite alimentar o `montar_mes()` com fixture de teste mínima.
@@ -511,10 +526,12 @@ seguem fora do resgate por endereço; está correto que sigam.
 Três armadilhas que já custaram meses de número errado, todas resolvidas em `monitor.py` e todas
 com chance de voltar:
 
-1. **`AP_ORACLE_VIEW` mistura dois formatos** na mesma coluna (`2026-05-04 11:31:08` e
+1. **A `AP_ORACLE_VIEW` (legado) misturava dois formatos** na mesma coluna (`2026-05-04 11:31:08` e
    `2026-07-21T00:00:00Z`). `pd.to_datetime` sem `format` infere pela primeira linha não-nula e
    silenciosamente vira `NaT` no resto — todo pagamento recente aparecia como não pago. É o que
-   `_to_naive()` resolve, com duas passadas.
+   `_to_naive()` resolve, com duas passadas. A `V_AP_ORACLE_NOVO_PIPE` já entrega `PAYMENT_DATE`,
+   `INVOICEDATE` e `UPDATED_AT_PAYMENTS` como `DATE` (conferido em 07/12/2026), mas o `_to_naive()`
+   fica: a `USINAS_GERACAO` também é `DATE` e o FattureWeb segue mandando texto `dd/mm/aaaa`.
 2. **Competência ≠ emissão ≠ lançamento contábil ≠ chegada.** São quatro datas diferentes, e qual
    usar depende da pergunta. O painel recorta o mês pela **chegada**; ver `_cascata_datas` e a seção
    correspondente do [`tests/README.md`](tests/README.md).
@@ -570,15 +587,20 @@ commite o `.spec`.
 
 ## Limitações conhecidas
 
-- **CELPE, COELBA e CEMIG não sobem para o `MONITORAMENTO_CUSD_AWS`** (a fonte do Quick Invoices; a
-  âncora do monitor hoje é a `USINAS_GERACAO`). As faturas delas entram pelo
-  suplemento FW+Oracle, que depende de haver de/para de UC. Sem de/para, a usina aparece sem
-  fatura — não é bug do painel, é ausência de ingestão a montante.
+- **CELPE, COELBA e CEMIG não preenchem a data de apresentação.** Desde que a âncora virou a
+  `USINAS_GERACAO`, as notas delas chegam pela âncora (conferido em 07/12/2026: as 12 usinas dessas
+  três distribuidoras em `PROJETOS` têm nota lá), mas sem apresentação — o mês e a chegada saem da
+  competência e da emissão do FattureWeb (ver *Datas*). O suplemento FW+Oracle continua como rede
+  para nota que não estiver na âncora; ele depende de haver de/para de UC, e sem de/para a usina
+  aparece sem fatura. Na `MONITORAMENTO_CUSD_AWS` (a antiga âncora) essas três não subiam, e por isso
+  o Quick Invoices, que lê a réplica dela, ainda as busca pelo suplemento próprio
+  (`stg_cusd_invoices_suplemento.sql`).
 - **O de/para por endereço cobre a virada de UC da CPFL** (padrão ANEEL, competência 06/2026)
   porque nenhuma tabela de de-para serve; todas foram verificadas e estão vazias (a tabela com o
   levantamento está no `tests/README.md`). Se a CPFL mudar o endereço cadastrado, esse resgate cai.
-- **Pagamento do degrau 3 (parcela) tem data aproximada** (`UPDATED_AT` da parcela, não a data real
-  do pagamento). A coluna `Fonte Pagamento` = `ORACLE_INSTALLMENT` é o que sinaliza isso — não trate
+- **Pagamento do degrau 3 (parcela) tem data aproximada** (`UPDATED_AT_PAYMENTS` da
+  `V_AP_ORACLE_NOVO_PIPE`, não a data real do pagamento; a view nova não tem o `UPDATED_AT` da
+  parcela que o legado usava, ~5% de divergência medida em 09/09/2026). A coluna `Fonte Pagamento` = `ORACLE_INSTALLMENT` é o que sinaliza isso — não trate
   essa data como data de caixa.
 - **`Valor Oracle` é o valor da fatura no Oracle, não o valor pago.** É o `INVOICEAMOUNT` do
   lançamento, e o painel não tem o montante efetivamente liquidado. Uma divergência sinalizada

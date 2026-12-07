@@ -32,9 +32,9 @@ define de qual sai a `Data Pagamento`, e `Fonte Pagamento` registra qual respond
 
 | # | Fonte | Coluna | `Fonte Pagamento` | Data |
 |---|---|---|---|---|
-| 1 | `AP_PAYMENTS` via ap_oracle_view | `DATA_DE_PAGAMENTO` | `ORACLE_PAYMENTS` | real |
-| 2 | `monitoramento_cusd_aws` | `PAGAMENTO` | `MONITORAMENTO` | real |
-| 3 | `AP_INSTALLMENTS` via ap_oracle_view | `STATUS_INSTALLMENT` | `ORACLE_INSTALLMENT` | **aproximada** (`UPDATED_AT` da parcela) |
+| 1 | `PAYMENT_DATE` da `V_AP_ORACLE_NOVO_PIPE` | `DATA_DE_PAGAMENTO` | `ORACLE_PAYMENTS` | real |
+| 2 | `USINAS_GERACAO` (a âncora; até 15/10/2026 era a `monitoramento_cusd_aws`) | `PAGAMENTO` | `MONITORAMENTO` | real |
+| 3 | parcela da `V_AP_ORACLE_NOVO_PIPE` (`STATUS_PAGAMENTO_INSTALLMENT_COD = 'Y'`) | `STATUS_INSTALLMENT` | `ORACLE_INSTALLMENT` | **aproximada** (`UPDATED_AT_PAYMENTS`) |
 
 O degrau 3 é o mais novo e cobre o caso em que o Oracle quita a parcela mas o pagamento não
 chega em `AP_PAYMENTS` (jun/2026: 2.372 faturas; 4 das 6 usinas do mês apareciam como "A pagar"
@@ -203,18 +203,20 @@ devolve os dois blocos numa leitura só — **1.113 linhas**.
 `TEXT` de formato misto (`2026-05-04 11:31:08` e `2026-07-21T00:00:00Z`), então filtro de data ali
 é frágil. O desperdício era de **escopo**: 99,9% das linhas não eram de nota de usina.
 
-O recorte é pelas notas que o monitor consegue casar — `monitoramento_cusd_aws` ∪
-`fattureweb_usinas` dos consórcios GD — e pela **chave normalizada** (`_nf_key`: tira `.0` e zero à
+O recorte é pelas notas que o monitor consegue casar — hoje `USINAS_GERACAO` ∪
+`V_FATTUREWEB_USINAS` dos consórcios GD ou de UC do `MAPA_USINAS` (na medição de 05/08/2026 era
+`monitoramento_cusd_aws` ∪ `fattureweb_usinas`) — e pela **chave normalizada** (`_nf_key`: tira `.0` e zero à
 esquerda), não por igualdade: das 1.113 linhas, **107 só casam depois de normalizar**. Saída
 idêntica à de antes, e a medição do 2º passe de chave (acima) mostra por quê: as 2.663 chaves
 ambíguas vivem todas fora do universo do monitoramento, então reduzir o escopo não muda nem
 ambiguidade nem pagamento exibido.
 
-`stg_pagamentos.sql` **não foi tocado** — é compartilhado com a lambda `monitoramento_cusd` (PROD) e
-com o `main_pagamento_usinas.py`, que precisam da AP inteira. As duas queries antigas seguem no
-`conf` como **fallback**: se a recortada falhar (colunas de parcela ainda não na view, grant
-faltando em `MONITORAMENTO_CUSD_AWS`), o monitor volta ao caminho anterior em vez de ficar sem
-pagamento. Ambos os caminhos testados, incluindo o pior caso (recorte **e** parcela indisponíveis).
+`stg_pagamentos.sql` **não ganhou o recorte** — na época era compartilhado com a lambda
+`monitoramento_cusd` e com o `main_pagamento_usinas.py`, que precisavam da AP inteira; hoje, neste
+repo, só o monitor o lê. As duas queries antigas seguem no `conf` como **fallback** (desde
+30/11/2026 também sobre a `V_AP_ORACLE_NOVO_PIPE`): se a recortada falhar (coluna de parcela fora
+da view, grant faltando em `USINAS_GERACAO`, `V_FATTUREWEB_USINAS` ou `MAPA_USINAS`), o monitor
+volta ao caminho anterior em vez de ficar sem pagamento. Ambos os caminhos testados, incluindo o pior caso (recorte **e** parcela indisponíveis).
 
 | helper | invariante protegida |
 |---|---|

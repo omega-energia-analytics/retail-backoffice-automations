@@ -7,19 +7,20 @@
 </head>
 <body>
   <aside class="sidebar">
-    <div class="logo">⚡ Monitor NFF</div>
+    <!-- Ícones: <span class="ico" data-icone="..."> é preenchido pelo app.js (ICONES) -->
+    <div class="logo"><span class="ico" data-icone="doc-check"></span>Monitor NFF</div>
     <nav>
-      <button class="nav-btn active" data-view="dashboard">📊 Dashboard</button>
-      <button class="nav-btn" data-view="faturas">📋 Faturas - Usinas</button>
-      <button class="nav-btn" data-view="emaberto">🚨 Em aberto - Usinas</button>
-      <button class="nav-btn" data-view="quickinvoices">⚡ QuickInvoices - Usinas</button>
-      <button class="nav-btn" data-view="parceiros">🤝 Faturas Parceiro</button>
-      <button class="nav-btn" data-view="historico">📜 Histórico</button>
-      <!-- <button class="nav-btn" data-view="nffs">🗂 NFFs</button> -->
-      <!-- <button class="nav-btn" data-view="excel">📥 Processar Excel</button> -->
+      <button class="nav-btn active" data-view="dashboard"><span class="ico" data-icone="grade"></span>Dashboard</button>
+      <button class="nav-btn" data-view="faturas"><span class="ico" data-icone="tabela"></span>Faturas - Usinas</button>
+      <button class="nav-btn" data-view="emaberto"><span class="ico" data-icone="alerta"></span>Em aberto - Usinas</button>
+      <button class="nav-btn" data-view="quickinvoices"><span class="ico" data-icone="raio"></span>QuickInvoices - Usinas</button>
+      <button class="nav-btn" data-view="parceiros"><span class="ico" data-icone="parceiro"></span>Faturas Parceiro</button>
+      <button class="nav-btn" data-view="historico"><span class="ico" data-icone="historico"></span>Histórico</button>
+      <!-- <button class="nav-btn" data-view="nffs">NFFs</button> -->
+      <!-- <button class="nav-btn" data-view="excel">Processar Excel</button> -->
     </nav>
     <div class="sidebar-footer">
-      <button id="btn-refresh" title="Recarregar dados">🔄 Atualizar</button>
+      <button id="btn-refresh" title="Recarregar dados"><span class="ico" data-icone="atualizar"></span>Atualizar</button>
       <div id="last-update" class="last-update">—</div>
       <div id="last-load-fw" class="last-update" title="Última vez que o Snowflake recebeu o FattureWeb. Fatura inserida no FW depois desse horário só aparece aqui após a próxima carga, mesmo atualizando.">—</div>
       <label class="auto-refresh" title="Recarrega as faturas automaticamente (consulta o Snowflake)">
@@ -35,10 +36,11 @@
       <div class="filters">
         <label class="mes-label" for="sel-mes-dash">Mês:</label>
         <select id="sel-mes-dash" class="sel-mes" title="Mês pela data de apresentação da fatura"></select>
-        <button id="btn-copiar-resumo" class="secondary" title="Copia um texto com o resumo do dia (mês, vencidas, a vencer, atrasadas, divergências e o que mudou) para colar no Teams">📋 Copiar resumo do dia</button>
+        <button id="btn-copiar-resumo" class="secondary" title="Copia um texto com o resumo do dia (mês, vencidas, a vencer, atrasadas, divergências e o que mudou) para colar no Teams"><span class="ico" data-icone="copiar"></span>Copiar resumo do dia</button>
       </div>
       <div class="banner hidden" id="mudancas-banner"></div>
-      <div class="cards" id="cards-dashboard"></div>
+      <!-- grupos de cards (h2 + .tiles), montados em loadDashboard -->
+      <div id="cards-dashboard"></div>
       <p class="muted">Clique num card para ver as faturas correspondentes na lista.</p>
     </section>
 
@@ -71,7 +73,7 @@
           <option value="Paga no prazo">Paga no prazo</option>
           <option value="Paga com atraso">Paga com atraso</option>
         </select>
-        <button id="btn-export-faturas" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
+        <button id="btn-export-faturas" class="secondary" title="Exportar para Excel"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
       </div>
       <div class="table-wrap"><table id="tbl-faturas"></table></div>
     </section>
@@ -79,7 +81,7 @@
     <!-- EM ABERTO: vencidas / a vencer de TODOS os meses da janela (a aba Faturas é por mês de chegada) -->
     <section id="view-emaberto" class="view">
       <h1>Em aberto - Usinas — o que pagar e cobrar agora</h1>
-      <div class="cards" id="cards-em-aberto"></div>
+      <div class="tiles" id="cards-em-aberto"></div>
       <div class="chips" id="em-aberto-chips"></div>
       <div class="filters">
         <label class="mes-label" for="sel-em-aberto-meses">Janela:</label>
@@ -91,7 +93,7 @@
           <option value="12">Últimos 12 meses</option>
         </select>
         <input type="text" id="filter-em-aberto" placeholder="Buscar projeto / acrônimo / distribuidora / NFF...">
-        <button id="btn-export-em-aberto" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
+        <button id="btn-export-em-aberto" class="secondary" title="Exportar para Excel"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
       </div>
       <p class="muted">Faturas de qualquer mês da janela com o prazo de pagar vencido, ou que vencem em até 2 dias.
         A aba <strong>Faturas - Usinas</strong> mostra só o mês de chegada; aqui a fatura de outubro não some em novembro.
@@ -109,20 +111,20 @@
         <label class="mes-label" for="qi-ate">dias, até</label>
         <input type="date" id="qi-ate" class="qi-ate" title="Data final da janela (padrão: hoje)">
         <div class="chips" id="qi-presets"></div>
-        <button id="btn-qi-buscar" class="primary" title="Consulta o Snowflake. Não grava nada na planilha.">🔎 Buscar</button>
+        <button id="btn-qi-buscar" class="primary" title="Consulta o Snowflake. Não grava nada na planilha."><span class="ico" data-icone="busca"></span>Buscar</button>
       </div>
       <p class="muted" id="qi-info">—</p>
       <div id="qi-avisos"></div>
       <div id="qi-resultado"></div>
-      <div class="cards" id="qi-cards"></div>
+      <div class="tiles" id="qi-cards"></div>
       <div class="chips" id="qi-chips"></div>
       <div class="filters qi-acoes">
         <input type="text" id="qi-filter-text" placeholder="Buscar NFF / acrônimo / unidade / fornecedor...">
         <span id="qi-sel-info" class="badge">—</span>
         <button id="btn-qi-sel-novas" class="secondary" title="Marca só as NFFs novas e sem alerta (até o limite da planilha)">Selecionar novas</button>
         <button id="btn-qi-sel-limpar" class="secondary">Limpar seleção</button>
-        <button id="btn-export-qi" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
-        <button id="btn-qi-enviar" class="primary" disabled>⚡ Enviar para a planilha</button>
+        <button id="btn-export-qi" class="secondary" title="Exportar para Excel"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+        <button id="btn-qi-enviar" class="primary" disabled><span class="ico" data-icone="enviar"></span>Enviar para a planilha</button>
       </div>
       <div class="table-wrap"><table id="tbl-qi"></table></div>
       <details id="qi-det-barradas" class="qi-det">
@@ -145,7 +147,7 @@
         <label class="mes-label" for="sel-mes-parceiros">Mês Fechamento:</label>
         <select id="sel-mes-parceiros" class="sel-mes-parc" title="Mês de fechamento da planilha de contratos"></select>
         <input type="text" id="filter-parceiros" placeholder="Buscar parceiro / fornecedor / pagador / projeto...">
-        <button id="btn-export-parceiros" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
+        <button id="btn-export-parceiros" class="secondary" title="Exportar para Excel"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
       </div>
       <p class="muted">Marque <strong>Chegou?</strong> conforme a nota chega — a marcação fica salva e reaparece na próxima vez que abrir.</p>
       <div class="table-wrap"><table id="tbl-parceiros"></table></div>
@@ -180,7 +182,7 @@
           <input type="checkbox" id="chk-carga-inicial"> Incluir carga inicial
         </label>
         <span id="hist-count" class="badge"></span>
-        <button id="btn-export-historico" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
+        <button id="btn-export-historico" class="secondary" title="Exportar para Excel"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
       </div>
       <p class="muted">Só mudanças ficam registradas — abrir o app sem nada mudar não gera linha.
         Busque por uma usina ou por uma NFF para ver a linha do tempo dela.</p>
@@ -198,8 +200,8 @@
       <div class="filters">
         <input type="text" id="search-nff" placeholder="Buscar NFF...">
         <span id="nff-count" class="badge"></span>
-        <button id="btn-copiar-nffs" class="secondary" title="Copiar NFFs filtradas (uma por linha)">📋 Copiar lista</button>
-        <button id="btn-export-nffs" class="secondary" title="Exportar para Excel">📤 Exportar Excel</button>
+        <button id="btn-copiar-nffs" class="secondary" title="Copiar NFFs filtradas (uma por linha)"><span class="ico" data-icone="copiar"></span>Copiar lista</button>
+        <button id="btn-export-nffs" class="secondary" title="Exportar para Excel"><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
       </div>
       <div class="table-wrap"><table id="tbl-nffs"></table></div>
     </section>
@@ -211,9 +213,9 @@
       <div class="config-row">
         <span class="config-label">Arquivo:</span>
         <code id="excel-path">—</code>
-        <button id="btn-escolher-arquivo" class="secondary">📁 Escolher arquivo</button>
+        <button id="btn-escolher-arquivo" class="secondary"><span class="ico" data-icone="pasta"></span>Escolher arquivo</button>
       </div>
-      <button id="btn-processar" class="primary">▶ Processar agora</button>
+      <button id="btn-processar" class="primary"><span class="ico" data-icone="play"></span>Processar agora</button>
       <pre id="excel-log" class="log"></pre>
     </section>
   </main>
@@ -224,7 +226,7 @@
       <div id="qi-modal-corpo"></div>
       <div class="modal-actions">
         <button id="qi-modal-cancelar" class="secondary">Cancelar</button>
-        <button id="qi-modal-ok" class="primary">⚡ Enviar</button>
+        <button id="qi-modal-ok" class="primary"><span class="ico" data-icone="enviar"></span>Enviar</button>
       </div>
     </div>
   </div>
@@ -239,7 +241,7 @@
       <p class="muted obs-status" id="obs-status">—</p>
       <div class="modal-actions">
         <button id="obs-fechar" class="secondary">Fechar</button>
-        <button id="obs-salvar" class="primary">💾 Salvar anotação</button>
+        <button id="obs-salvar" class="primary"><span class="ico" data-icone="salvar"></span>Salvar anotação</button>
       </div>
     </div>
   </div>

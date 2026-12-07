@@ -52,6 +52,67 @@ const state = {
 const MESES_NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
+// --- ícones de traço (24×24), os mesmos do monitor de faturas + os que só este app usa ---
+// No lugar dos emojis: emoji colorido muda de desenho entre máquinas e brigava com a paleta.
+const ICONES = {
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+  'doc-check': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14.5 2 2 4-4"/>',
+  'doc-x': '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m10 12.5 4 4M14 12.5l-4 4"/>',
+  ticket: '<path d="M3 7h18v3.5a1.5 1.5 0 0 0 0 3V17H3v-3.5a1.5 1.5 0 0 0 0-3z"/><path d="M14 7v2M14 11v2M14 15v2"/>',
+  nota: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  'cal-x': '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m10 13.5 4 4M14 13.5l-4 4"/>',
+  'cal-alerta': '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13v3M12 18.3h.01"/>',
+  ampulheta: '<path d="M6.5 3h11M6.5 21h11"/><path d="M7.5 3v3.5L12 12l4.5-5.5V3"/><path d="M7.5 21v-3.5L12 12l4.5 5.5V21"/>',
+  alerta: '<path d="M10.3 4.2 2.6 17.5a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/>',
+  inbox: '<path d="M3 13h5l1.5 2.5h5L16 13h5"/><path d="M5.5 5.5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>',
+  raio: '<path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12z"/>',
+  'raio-off': '<path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12z"/><path d="m3.5 3.5 17 17"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9"/>',
+  relogio: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  sol: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  menos: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  banco: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/>',
+  grade: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  tabela: '<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5V20"/>',
+  parceiro: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14a5 5 0 0 1 3 4.6V20"/>',
+  historico: '<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5"/><path d="M12 7.5V12l3 2"/>',
+  atualizar: '<path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1l2.6 2.6"/><path d="M20.5 3.5v5h-5"/>',
+  baixar: '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4.5 20.5h15"/>',
+  copiar: '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
+  busca: '<circle cx="11" cy="11" r="6.5"/><path d="m20.5 20.5-4.9-4.9"/>',
+  enviar: '<path d="M21 3 10.5 13.5"/><path d="M21 3 14.5 21l-4-7.5L3 9.5z"/>',
+  salvar: '<path d="M5 3.5h11l3.5 3.5v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5z"/><path d="M7.5 3.5v5h8v-5M7.5 20.5v-6h9v6"/>',
+  pasta: '<path d="M3.5 7V5.5A1.5 1.5 0 0 1 5 4h4.5l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5v10.5A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
+  play: '<path d="M7 4.5v15l12-7.5z"/>',
+  anotacao: '<path d="M12 20.5h8.5"/><path d="M16.5 4a2.1 2.1 0 0 1 3 3L7.5 19l-4 1 1-4z"/>',
+};
+function icone(nome) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" ` +
+         `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
+}
+// ícone dentro de texto/célula (`cls`: ico-sm, ico-copiar)
+const ico = (nome, cls = 'ico-sm') => `<span class="ico ${cls}">${icone(nome)}</span>`;
+
+// --- cards (stat tiles) ---
+// O número fica na cor do texto; o status vai no ícone tingido + rótulo, nunca só na cor (o vermelho
+// antigo no número reprovava em contraste). O tom só acende com valor > 0: card zerado não chama
+// atenção. `attrs` são os data-* que o clique lê; `ajuda` é o texto do ⓘ (a regra do número);
+// `medidor` (0–100) desenha a barra.
+function tileHTML(c) {
+  const tom = c.tom && c.value > 0 ? c.tom : 'neutro';
+  const medidor = c.medidor == null ? '' :
+    `<div class="medidor" role="meter" aria-label="${esc(c.medidorRotulo || c.label)}" aria-valuemin="0" ` +
+    `aria-valuemax="100" aria-valuenow="${Math.round(c.medidor)}"><span style="width:${Math.max(0, Math.min(100, c.medidor))}%"></span></div>`;
+  return `<div class="tile" role="button" tabindex="0" ${c.attrs || ''} title="${esc(c.dica || 'Ver estas faturas na lista')}">` +
+    `<div class="tile-topo"><span class="tile-icone tom-${tom}">${icone(c.icone)}</span>` +
+    `<span class="tile-rotulo">${esc(c.label)}</span>` +
+    (c.ajuda ? `<span class="tile-info" title="${esc(c.ajuda)}">${icone('info')}</span>` : '') + `</div>` +
+    `<div class="tile-valor">${Number(c.value ?? 0).toLocaleString('pt-BR')}</div>${medidor}` +
+    `<div class="tile-sub">${c.sub ? esc(c.sub) : ''}</div></div>`;
+}
+const pctDe = (parte, todo) => todo ? Math.round(100 * parte / todo) : null;
+
 function mesLabel(m) { return `${MESES_NOMES[m.mes - 1]}/${m.ano}`; }
 function mesKey(m) { return `${m.ano}-${m.mes}`; }
 
@@ -108,7 +169,7 @@ function obsParaExcel(row) {
   return notasDe(row).map(n => `${n.autor} (${dataHoraCurta(n.criado_em)}): ${n.texto}`).join(' | ');
 }
 
-// Coluna Obs: "＋" quando não há anotação; senão contagem + prévia da última (⏳ = ainda só neste PC)
+// Coluna Obs: "＋" quando não há anotação; senão contagem + prévia da última (relógio = ainda só neste PC)
 const OBS_COL = {
   key: 'Obs', label: 'Obs',
   sortValue: row => notasDe(row).length,
@@ -117,9 +178,10 @@ const OBS_COL = {
     const attrs = `data-obs-acr="${esc(row.ACRONIMO)}" data-obs-mes="${esc(mesPainelDe(row))}"`;
     if (!notas.length) return `<span class="obs-add" ${attrs} title="Anotar">＋</span>`;
     const ult = notas[notas.length - 1];
-    const pend = notas.some(n => n.pendente) ? ' ⏳' : '';
+    const pend = notas.some(n => n.pendente)
+      ? ` <span title="Ainda só neste PC: sobe ao SharePoint no próximo sincronismo">${ico('relogio')}</span>` : '';
     return `<span class="obs-nota" ${attrs} title="${esc(ult.autor + ': ' + ult.texto)}">` +
-           `📝 ${notas.length} · ${esc(truncar(ult.texto, 28))}${pend}</span>`;
+           `${ico('anotacao')} ${notas.length} · ${esc(truncar(ult.texto, 28))}${pend}</span>`;
   }
 };
 
@@ -136,7 +198,8 @@ function showFatalError(where, err) {
   const main = document.querySelector('main');
   if (!main) return;
   const box = document.createElement('div');
-  box.style.cssText = 'background:#7f1d1d;color:#fee2e2;padding:16px;border-radius:8px;margin:16px 0;font-family:Consolas,monospace;white-space:pre-wrap;font-size:12px;';
+  box.style.cssText = 'background:var(--panel);color:var(--text-2);border:1px solid var(--border);border-left:4px solid var(--danger);' +
+    'padding:16px;border-radius:8px;margin:16px 0;font-family:Consolas,monospace;white-space:pre-wrap;font-size:12px;';
   box.textContent = `[${where}] ${err && err.stack ? err.stack : err}`;
   main.prepend(box);
 }
@@ -173,7 +236,7 @@ async function copyText(txt) {
 function copyCell(v) {
   if (v == null || v === '') return '—';
   const safe = String(v).replace(/"/g, '&quot;');
-  return `<span class="copyable" data-copy="${safe}" title="Clique para copiar">${v} 📋</span>`;
+  return `<span class="copyable" data-copy="${safe}" title="Clique para copiar">${v}${ico('copiar', 'ico-copiar')}</span>`;
 }
 
 async function call(fn) {
@@ -760,19 +823,26 @@ function qiRenderCards() {
   if (!r) { el.innerHTML = ''; return; }
   const n = s => r.por_status[s] || 0;
   const cards = [
-    { label: 'Encontradas', value: r.total, sub: brl(r.valor_total), cls: '', chip: 'all' },
-    { label: 'Novas', value: n('Nova'), cls: 'ok', chip: 'novas' },
-    { label: 'Já no Oracle', value: n('Já no Oracle'), cls: '', chip: 'oracle' },
-    { label: 'Processadas', value: n('Processada'), cls: '', chip: 'processadas' },
-    { label: 'Com alerta', value: r.com_alerta, cls: r.com_alerta ? 'warn' : '', chip: 'alerta' },
-    { label: 'Usinas barradas', value: state.qi.barradas.length, cls: '', det: 'qi-det-barradas' },
-    { label: 'Incompletas', value: state.qi.incompletas.length, cls: state.qi.incompletas.length ? 'warn' : '', det: 'qi-det-incompletas' }
+    { label: 'Encontradas', icone: 'doc', value: r.total, sub: brl(r.valor_total), chip: 'all',
+      ajuda: 'NFFs da busca, pela data de emissão da fatura na janela escolhida.' },
+    { label: 'Novas', icone: 'inbox', tom: 'bom', value: n('Nova'), chip: 'novas',
+      ajuda: 'Não estão no Oracle nem em log de envio. Só as novas sem alerta vêm marcadas.' },
+    { label: 'Já no Oracle', icone: 'banco', value: n('Já no Oracle'), chip: 'oracle',
+      ajuda: 'A NFF já existe no Oracle (mesma chave normalizada). O Oracle manda sobre o log.' },
+    { label: 'Processadas', icone: 'doc-check', value: n('Processada'), chip: 'processadas',
+      ajuda: 'Já passaram pela automação (log de envio de qualquer usuário). Não quer dizer que estão no Oracle: o Upload pode não ter sido feito.' },
+    { label: 'Com alerta', icone: 'alerta', tom: 'aviso', value: r.com_alerta, chip: 'alerta',
+      ajuda: 'Campo obrigatório vazio (unidade de negócio, fornecedor, nº do fornecedor, CNPJ) ou valor zerado. Não vêm marcadas.' },
+    { label: 'Usinas barradas', icone: 'raio-off', value: state.qi.barradas.length, det: 'qi-det-barradas',
+      ajuda: 'Ficam de fora de propósito (nff_bloqueados no conf): não podem gerar NFF.', dica: 'Ver a lista' },
+    { label: 'Incompletas', icone: 'doc-x', tom: 'aviso', value: state.qi.incompletas.length, det: 'qi-det-incompletas',
+      ajuda: 'Descartadas por falta de dado na fonte: não chegam à planilha.', dica: 'Ver a lista' }
   ];
-  el.innerHTML = cards.map(c =>
-    `<div class="card ${c.cls}" ${c.chip ? `data-qi-chip="${c.chip}"` : `data-qi-det="${c.det}"`}>` +
-    `<div class="label">${c.label}</div><div class="value">${c.value}</div>` +
-    (c.sub ? `<div class="sub">${c.sub}</div>` : '') + `</div>`).join('');
-  el.querySelectorAll('.card').forEach(card => {
+  el.innerHTML = cards.map(c => tileHTML({
+    ...c, attrs: c.chip ? `data-qi-chip="${c.chip}"` : `data-qi-det="${c.det}"`,
+    dica: c.dica || 'Filtrar a lista'
+  })).join('');
+  el.querySelectorAll('.tile').forEach(card => {
     card.onclick = () => {
       if (card.dataset.qiChip) { state.qi.filtroRapido = card.dataset.qiChip; qiAplicarFiltros(); return; }
       const det = document.getElementById(card.dataset.qiDet);
@@ -1044,36 +1114,62 @@ async function loadDashboard() {
   const nVenc = ea ? ea.filter(emAbertoPred('vencidas')) : null;
   const nLogo = ea ? ea.filter(emAbertoPred('vence_logo')) : null;
   const somaValor = xs => xs.reduce((s, x) => s + (x['Valor Fatura'] ?? 0), 0);
+  const janela = `últimos ${state.emAbertoMeses} meses`;
+  const fimDeSemana = 'Vencimento em sábado ou domingo vale até a segunda.';
   const cardVencidas = ea
-    ? { label: `Vencidas — últimos ${state.emAbertoMeses} meses`, value: nVenc.length, sub: brl(somaValor(nVenc)),
-        cls: 'danger', view: 'emaberto', chip: 'vencidas', dica: 'Ver na página Em aberto (todos os meses da janela)' }
-    : { label: 'Vencidas (prazo de pagar)', value: doMes.vencidas, sub: brl(doMes.vencidasValor), cls: 'danger', chip: 'vencidas' };
+    ? { label: 'Vencidas', icone: 'cal-x', tom: 'ruim', value: nVenc.length, sub: `${brl(somaValor(nVenc))} · ${janela}`,
+        view: 'emaberto', chip: 'vencidas', dica: 'Ver na página Em aberto (todos os meses da janela)',
+        ajuda: `O prazo de pagar (vencimento da fatura) passou e não há pagamento, em qualquer mês de chegada dos ${janela}. ${fimDeSemana}` }
+    : { label: 'Vencidas', icone: 'cal-x', tom: 'ruim', value: doMes.vencidas, sub: brl(doMes.vencidasValor), chip: 'vencidas',
+        ajuda: `O prazo de pagar (vencimento da fatura) passou e não há pagamento. Só o mês escolhido: a janela do Em aberto não carregou. ${fimDeSemana}` };
   const cardVenceLogo = ea
-    ? { label: 'Vence em ≤2d', value: nLogo.length, sub: brl(somaValor(nLogo)),
-        cls: 'warn', view: 'emaberto', chip: 'vence_logo', dica: 'Ver na página Em aberto (todos os meses da janela)' }
-    : { label: 'Vence em ≤2d', value: doMes.venceLogo, sub: brl(doMes.venceLogoValor), cls: 'warn', chip: 'vence_logo' };
+    ? { label: 'Vence em até 2 dias', icone: 'cal-alerta', tom: 'aviso', value: nLogo.length, sub: `${brl(somaValor(nLogo))} · ${janela}`,
+        view: 'emaberto', chip: 'vence_logo', dica: 'Ver na página Em aberto (todos os meses da janela)',
+        ajuda: `Não paga e o prazo de pagar termina em até 2 dias (vencer hoje conta), em qualquer mês de chegada dos ${janela}. ${fimDeSemana}` }
+    : { label: 'Vence em até 2 dias', icone: 'cal-alerta', tom: 'aviso', value: doMes.venceLogo, sub: brl(doMes.venceLogoValor), chip: 'vence_logo',
+        ajuda: `Não paga e o prazo de pagar termina em até 2 dias (vencer hoje conta). Só o mês escolhido. ${fimDeSemana}` };
 
-  const cards = [
-    { label: 'Total projetos', value: resumo.total_projetos, cls: '', chip: 'all' },
-    { label: 'Chegou', value: resumo.chegou, cls: 'ok', chip: 'chegou' },
-    { label: 'Chegou atrasada', value: resumo.chegou_atrasada, cls: 'warn', chip: 'chegou_atr' },
-    { label: 'Atrasadas', value: resumo.atrasadas, cls: 'danger', chip: 'atrasadas' },
-    { label: 'Chega em ≤3d (fatura pendente)', value: resumo.proximas_vencimento, cls: 'warn', chip: 'vence3' },
-    { label: 'Pagas', value: resumo.pagas, cls: 'ok', chip: 'pagas' },
-    { label: 'A pagar', value: resumo.nao_pagas, cls: 'warn', chip: 'pagar' },
-    cardVencidas,
-    cardVenceLogo,
-    { label: 'Zeradas', value: resumo.zeradas, cls: '', chip: 'zeradas' },
-    // { label: 'NFFs no banco', value: resumo.total_nffs_db, cls: '' }
+  // Dois grupos: a pergunta "chegou?" (contra a Data Esperada) e a pergunta "pagou?" (contra o
+  // vencimento). Mesmos números e cliques de antes; o medidor é a fração já resolvida de cada grupo.
+  const chegaram = resumo.chegou + resumo.chegou_atrasada;
+  const pctChegou = pctDe(chegaram, resumo.total_projetos);
+  const aPagarTotal = resumo.pagas + resumo.nao_pagas;   // sem zeradas e canceladas: não há o que pagar
+  const pctPago = pctDe(resumo.pagas, aPagarTotal);
+  const grupos = [
+    { titulo: 'Chegada das faturas', cards: [
+      { label: 'Projetos no mês', icone: 'sol', value: resumo.total_projetos, chip: 'all',
+        sub: pctChegou == null ? '' : `${chegaram} já chegaram (${pctChegou}%)`, medidor: pctChegou,
+        medidorRotulo: 'Faturas que já chegaram',
+        ajuda: 'Uma linha por usina no mês escolhido. O medidor é a parte cuja fatura já chegou, no prazo ou atrasada.' },
+      { label: 'Chegou', icone: 'inbox', tom: 'bom', value: resumo.chegou, chip: 'chegou',
+        ajuda: 'A fatura chegou até a Data Esperada (o dia do projeto em PROJETOS).' },
+      { label: 'Chegou atrasada', icone: 'relogio', tom: 'aviso', value: resumo.chegou_atrasada, chip: 'chegou_atr',
+        ajuda: 'A fatura chegou depois da Data Esperada.' },
+      { label: 'Atrasadas', icone: 'alerta', tom: 'ruim', value: resumo.atrasadas, chip: 'atrasadas',
+        ajuda: 'A fatura ainda não chegou e a Data Esperada já passou.' },
+      { label: 'Chega em até 3 dias', icone: 'ampulheta', tom: 'aviso', value: resumo.proximas_vencimento, chip: 'vence3',
+        sub: `de ${resumo.pendentes} pendente${resumo.pendentes === 1 ? '' : 's'}`,
+        ajuda: 'A fatura ainda não chegou e a Data Esperada é daqui a no máximo 3 dias.' },
+    ] },
+    { titulo: 'Pagamento', cards: [
+      { label: 'Pagas', icone: 'nota', tom: 'bom', value: resumo.pagas, chip: 'pagas',
+        sub: pctPago == null ? '' : `${pctPago}% do que há para pagar`, medidor: pctPago,
+        medidorRotulo: 'Faturas pagas',
+        ajuda: 'Chegaram e já constam como pagas: data de pagamento no Oracle, PAGAMENTO da usinas_geracao ou parcela "Totalmente paga". O medidor é a parte paga do que precisa ser pago: zeradas e NFFs canceladas ficam fora da conta.' },
+      { label: 'A pagar', icone: 'ticket', tom: 'aviso', value: resumo.nao_pagas, chip: 'pagar',
+        ajuda: 'Chegaram e ainda não foram pagas. Fatura zerada e NFF cancelada no Oracle ficam de fora: não há o que pagar.' },
+      cardVencidas,
+      cardVenceLogo,
+      { label: 'Zeradas', icone: 'menos', value: resumo.zeradas, chip: 'zeradas',
+        ajuda: 'Chegaram com Total Fatura zero no FattureWeb e não foram pagas: não precisam ser pagas.' },
+    ] },
   ];
   const el = document.getElementById('cards-dashboard');
-  el.innerHTML = cards.map(c =>
-    `<div class="card ${c.cls}" data-chip="${c.chip}"${c.view ? ` data-view="${c.view}"` : ''} ` +
-    `title="${c.dica || 'Ver estas faturas na lista'}">` +
-    `<div class="label">${c.label}</div><div class="value">${c.value}</div>` +
-    (c.sub ? `<div class="sub">${c.sub}</div>` : '') + `</div>`
-  ).join('');
-  el.querySelectorAll('.card').forEach(card => {
+  el.innerHTML = grupos.map(g => `<h2>${esc(g.titulo)}</h2><div class="tiles">` +
+    g.cards.map(c => tileHTML({
+      ...c, attrs: `data-chip="${c.chip}"${c.view ? ` data-view="${c.view}"` : ''}`
+    })).join('') + `</div>`).join('');
+  el.querySelectorAll('.tile').forEach(card => {
     card.onclick = () => {
       // card de janela (vencidas / vence ≤2d) abre a página Em aberto, não a lista do mês
       if (card.dataset.view === 'emaberto') {
@@ -1292,7 +1388,7 @@ function renderObs() {
           ? `<span>Excluir mesmo? <button class="obs-excluir" data-obs-del-sim="${esc(n.evento_id)}">Sim</button>` +
             `<button class="obs-excluir" data-obs-del-nao="1">Não</button></span>`
           : `<button class="obs-excluir" data-obs-del="${esc(n.evento_id)}" title="Esconde a anotação para todos">Excluir</button>`;
-        const pend = n.pendente ? ' · ⏳ só neste PC, ainda não subiu ao SharePoint' : '';
+        const pend = n.pendente ? ` · ${ico('relogio')} só neste PC, ainda não subiu ao SharePoint` : '';
         return `<div class="obs-item${n.pendente ? ' pendente' : ''}">` +
                `<div class="obs-meta"><span>${esc(n.autor || '—')} · ${esc(dataHoraCurta(n.criado_em))}${pend}</span>${excluir}</div>` +
                `<div class="obs-texto">${esc(n.texto)}</div></div>`;
@@ -1394,14 +1490,19 @@ function renderEmAbertoCards() {
   const logo = state.emAberto.filter(emAbertoPred('vence_logo'));
   const soma = xs => xs.reduce((s, x) => s + (x['Valor Fatura'] ?? 0), 0);
   const cards = [
-    { label: 'Vencidas', value: venc.length, sub: brl(soma(venc)), cls: 'danger' },
-    { label: 'Vence em ≤2d', value: logo.length, sub: brl(soma(logo)), cls: 'warn' },
-    { label: 'Total em aberto', value: state.emAberto.length, sub: brl(soma(state.emAberto)), cls: '' }
+    { label: 'Vencidas', icone: 'cal-x', tom: 'ruim', value: venc.length, sub: brl(soma(venc)), chip: 'vencidas',
+      ajuda: 'O prazo de pagar (vencimento da fatura) passou e não há pagamento. Vencimento em sábado ou domingo vale até a segunda.' },
+    { label: 'Vence em até 2 dias', icone: 'cal-alerta', tom: 'aviso', value: logo.length, sub: brl(soma(logo)), chip: 'vence_logo',
+      ajuda: 'Não paga e o prazo de pagar termina em até 2 dias (vencer hoje conta).' },
+    { label: 'Total em aberto', icone: 'ticket', value: state.emAberto.length, sub: brl(soma(state.emAberto)), chip: 'all',
+      ajuda: 'Vencidas mais as que vencem em até 2 dias, de todos os meses de chegada da janela.' }
   ];
-  document.getElementById('cards-em-aberto').innerHTML = cards.map(c =>
-    `<div class="card ${c.cls}"><div class="label">${c.label}</div><div class="value">${c.value}</div>` +
-    `<div class="sub">${c.sub}</div></div>`
-  ).join('');
+  const el = document.getElementById('cards-em-aberto');
+  // clique = o chip homônimo (mesma regra), como os cards do Dashboard fazem com a lista de Faturas
+  el.innerHTML = cards.map(c => tileHTML({ ...c, attrs: `data-chip="${c.chip}"`, dica: 'Filtrar a lista' })).join('');
+  el.querySelectorAll('.tile').forEach(card => {
+    card.onclick = () => { state.emAbertoChip = card.dataset.chip; applyEmAbertoFilters(); };
+  });
 }
 
 function renderEmAbertoChips() {
@@ -1735,6 +1836,15 @@ function init() {
   try {
     document.querySelectorAll('.nav-btn').forEach(btn => {
       btn.onclick = () => switchView(btn.dataset.view);
+    });
+    // ícones do HTML (menu, botões): <span data-icone="nome">
+    document.querySelectorAll('[data-icone]').forEach(s => { s.innerHTML = icone(s.dataset.icone); });
+    // card é role=button: Enter/Espaço fazem o mesmo que o clique
+    document.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('tile')) {
+        e.preventDefault();
+        e.target.click();
+      }
     });
     document.getElementById('btn-refresh').onclick = refreshData;
     document.getElementById('chk-auto').onchange = e => setAutoRefresh(e.target.checked);

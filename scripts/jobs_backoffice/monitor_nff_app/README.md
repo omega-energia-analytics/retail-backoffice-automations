@@ -412,7 +412,7 @@ vencidas abre a página Em aberto.
 
 ### Resumo do dia para colar no Teams
 
-Botão **📋 Copiar resumo do dia** no Dashboard. `Api.gerar_resumo_dia` junta o mês do seletor, a
+Botão **Copiar resumo do dia** no Dashboard. `Api.gerar_resumo_dia` junta o mês do seletor, a
 janela de Em aberto da tela e a faixa "o que mudou" e devolve **texto simples** (emoji + quebra de
 linha) — negrito e tabela dependem de como o Teams interpreta a colagem; só vale a v2 depois de testar
 no PC de quem usa. Seções: mês (chegaram/pendentes/atrasadas/pagas/a pagar), vencidas, vencem em até
@@ -438,7 +438,7 @@ O princípio é o do `app/quick_invoices_log.py` (ler o docstring de `anotacoes.
   arquivo de ninguém, então **não há conflito de escrita** — o motivo de não pôr o SQLite numa pasta
   compartilhada/OneDrive (dois escritores corrompem o arquivo).
 - **Local primeiro**: grava em `~/Faturas Oracle/anotacoes_monitor_nff/pendentes/`, sobe pelo Graph e
-  move para `enviados/`. Sem rede a anotação fica salva (marcada ⏳ "só neste PC") e sobe no próximo
+  move para `enviados/`. Sem rede a anotação fica salva (marcada com um relógio, "só neste PC") e sobe no próximo
   sincronismo; nunca se perde.
 - **Leitura listando a pasta**, com a janela (`JANELA_DIAS` = 365) filtrada pelo nome do arquivo antes
   do download. O que já veio fica em `enviados/`, então só o que é novo baixa.
@@ -572,6 +572,25 @@ hoje nas etapas `stg_09` e `stg_12` do dbt) descarta chave ambígua em vez de es
 que exibir "sem pagamento"** — o segundo caso alguém investiga, o primeiro passa como verdade. Duas
 usinas em Morro Agudo (SP-ATN-01 e SP-ATN-02) dividem literalmente o mesmo endereço e por isso
 seguem fora do resgate por endereço; está correto que sigam.
+
+### Visual: o mesmo do monitor de faturas
+
+Desde 07/12/2026 a UI segue o desenho do `monitor_faturas_app`: mesmos tokens de cor, ícones de traço
+em SVG no lugar dos emojis e cards no formato "stat tile". Para quem for mexer:
+
+- **Ícone** = `ICONES` no `app.js`. No HTML, `<span class="ico" data-icone="nome">` (preenchido no
+  `init`); no JS, `ico('nome')`. Emoji colorido não volta: muda de desenho entre máquinas e briga com a
+  paleta. O texto do *Resumo do dia* continua com emoji de propósito, porque é para colar no Teams.
+- **Card** = `tileHTML()`. O número fica na cor do texto, e o status vai no **ícone tingido + rótulo**,
+  nunca só na cor. O tom (`bom`/`aviso`/`ruim`) só acende com valor > 0: card zerado não chama
+  atenção. O ⓘ (`ajuda`) diz a regra do número; regra mudou, o texto muda junto. Os cards e os cliques
+  são os de antes, só agrupados no Dashboard em **Chegada das faturas** e **Pagamento**. Os medidores
+  são frações dos mesmos números: chegaram ÷ projetos, e pagas ÷ (pagas + a pagar). Os cards do
+  *Em aberto* passaram a filtrar a lista, como os chips homônimos.
+- **Cor como texto passa por contraste.** O Coral Escuro oficial (`#D23532`) dava 2,9 no card e 2,6 no
+  selo, e reprovava. O coral de texto é `--danger-texto`, e os selos usam 10% de cor no fundo; as contas
+  estão no topo do `styles.css`. Cor nova de texto: calcule o contraste antes, inclusive sobre a linha
+  tingida (`row-danger`/`row-warn`) com o hover.
 
 ### Datas: nenhuma fonte concorda com a outra
 

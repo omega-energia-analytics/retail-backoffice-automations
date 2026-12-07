@@ -1,6 +1,6 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
-  /* Serena — dark theme */
+  /* Serena — dark theme (mesmos tokens do monitor de faturas) */
   --bg: #1A1A1A;
   --panel: #2B2B2B;
   --panel-2: #4B4B4B;       /* Grafite Médio (oficial) */
@@ -11,7 +11,12 @@
   --brand: #FF5246;         /* Coral (oficial) */
   --ok: #32CAA0;            /* Verde (oficial) */
   --warn: #F59E0B;
-  --danger: #D23532;        /* Coral Escuro (oficial) */
+  /* O Coral Escuro oficial (#D23532) tinha contraste 2,9 no card e 2,6 no selo: reprovava como
+     texto. --danger é o coral do monitor de faturas (ícone, borda, preenchimento) e --danger-texto o
+     tom para TEXTO: 4,6 no pior caso (selo sobre linha vencida com o mouse em cima). Os selos usam
+     10% de cor no fundo pelo mesmo motivo (verde 4,7 e âmbar 4,6 no pior caso; 15% reprovava). */
+  --danger: #FF6B5E;
+  --danger-texto: #FF8A80;
   --border: #3A3A3A;
 }
 body {
@@ -23,19 +28,27 @@ body {
   overflow: hidden;
   font-size: 14px;
 }
+/* Ícones de traço (ICONES no app.js) — no lugar dos emojis */
+.ico { display: inline-flex; width: 18px; height: 18px; flex: none; }
+.ico svg, .tile-icone svg, .tile-info svg { width: 100%; height: 100%; }
+.ico-sm { width: 14px; height: 14px; vertical-align: -2px; }
 
 /* Sidebar */
 .sidebar {
-  width: 250px;  /* cabe "⚡ QuickInvoices - Usinas" / "🚨 Em aberto - Usinas" sem quebrar linha */
+  width: 250px;  /* cabe "QuickInvoices - Usinas" com o ícone sem quebrar linha */
   background: var(--panel);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 20px 12px;
 }
-.logo { font-size: 18px; font-weight: 700; margin-bottom: 24px; padding: 0 8px; color: var(--brand); letter-spacing: 0.3px; }
+.logo { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; margin-bottom: 24px; padding: 0 8px; color: var(--brand); }
+.logo .ico { width: 22px; height: 22px; }
 nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   background: transparent;
   color: var(--text);
   border: none;
@@ -48,6 +61,10 @@ nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .nav-btn:hover { background: var(--panel-2); }
 .nav-btn.active { background: var(--accent); color: #fff; }
 .sidebar-footer button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
   background: var(--panel-2);
   color: var(--text);
@@ -56,35 +73,39 @@ nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
   border-radius: 6px;
   cursor: pointer;
 }
+.sidebar-footer button:hover { background: #5a5a5a; }
 
 /* Main */
-main { flex: 1; overflow-y: auto; padding: 32px; }
+main { flex: 1; overflow-y: auto; padding: 24px 32px 40px; }
 .view { display: none; }
 .view.active { display: block; }
-h1 { font-size: 24px; margin-bottom: 20px; }
-h2 { font-size: 16px; margin: 24px 0 12px; color: var(--muted); font-weight: 600; }
+h1 { font-size: 22px; margin-bottom: 18px; }
+/* título de grupo de cards (Dashboard) */
+h2 { font-size: 13px; margin: 22px 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
 
-/* Cards */
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 16px;
-  margin-bottom: 24px;
+/* Cards (stat tiles) — o desenho do monitor de faturas. O número fica na cor do texto; o status vai
+   no ícone tingido + rótulo (nunca só na cor), e o tom só acende com valor > 0 (ver tileHTML). */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.tile {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 6px;
+  cursor: pointer; transition: border-color .12s, background .12s;
 }
-.card {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 16px;
-  cursor: pointer;
-}
-.card:hover { background: var(--panel-2); border-color: var(--accent); }
-.card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
-.card .value { font-size: 28px; font-weight: 700; margin-top: 8px; }
-.card .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
-.card.ok .value { color: var(--ok); }
-.card.warn .value { color: var(--warn); }
-.card.danger .value { color: var(--danger); }
+.tile:hover, .tile:focus-visible { border-color: var(--accent); outline: none; background: #303030; }
+.tile-topo { display: flex; align-items: center; gap: 10px; min-height: 34px; }  /* rótulo de 1 ou 2 linhas: número na mesma altura */
+.tile-icone { width: 32px; height: 32px; padding: 7px; border-radius: 8px; flex: none; }
+.tom-neutro { background: rgba(168,168,168,0.10); color: var(--muted); }
+.tom-bom { background: rgba(50,202,160,0.12); color: var(--ok); }
+.tom-aviso { background: rgba(245,158,11,0.12); color: var(--warn); }
+.tom-ruim { background: rgba(255,107,94,0.12); color: var(--danger); }
+.tile-rotulo { flex: 1; font-weight: 600; color: var(--text-2); font-size: 13.5px; line-height: 1.25; }
+.tile-info { display: inline-flex; width: 18px; height: 18px; color: var(--muted); flex: none; cursor: help; }
+.tile-info:hover { color: var(--text); }
+.tile-valor { font-size: 28px; font-weight: 650; line-height: 1.15; margin-top: 4px; }
+.tile-sub { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+/* Medidor: trilho = passo claro da mesma rampa do preenchimento */
+.medidor { height: 6px; border-radius: 3px; background: rgba(50,202,160,0.18); overflow: hidden; margin-top: 2px; }
+.medidor > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 
 /* Tables */
 .table-wrap {
@@ -102,25 +123,26 @@ th:hover { color: var(--text); }
 tbody tr:hover { background: rgba(255,255,255,0.03); }
 
 .status { padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; white-space: nowrap; }
-.status.status-chegou { background: rgba(16,185,129,0.15); color: var(--ok); }
-.status.status-chegou-atrasada { background: rgba(245,158,11,0.15); color: var(--warn); }
+/* Selos: 10% de cor no fundo (contraste no topo do arquivo); o texto do selo é sempre a palavra */
+.status.status-chegou { background: rgba(50,202,160,0.10); color: var(--ok); }
+.status.status-chegou-atrasada { background: rgba(245,158,11,0.10); color: var(--warn); }
 .status.status-pendente { background: rgba(237,233,229,0.10); color: var(--text-2); }
-.status.status-atrasada { background: rgba(239,68,68,0.15); color: var(--danger); }
-.status.status-pago { background: rgba(16,185,129,0.15); color: var(--ok); }
-.status.status-nao-pago { background: rgba(245,158,11,0.15); color: var(--warn); }
-.status.status-vencida { background: rgba(239,68,68,0.15); color: var(--danger); }
-.status.status-em-dia { background: rgba(16,185,129,0.15); color: var(--ok); }
+.status.status-atrasada { background: rgba(255,107,94,0.10); color: var(--danger-texto); }
+.status.status-pago { background: rgba(50,202,160,0.10); color: var(--ok); }
+.status.status-nao-pago { background: rgba(245,158,11,0.10); color: var(--warn); }
+.status.status-vencida { background: rgba(255,107,94,0.10); color: var(--danger-texto); }
+.status.status-em-dia { background: rgba(50,202,160,0.10); color: var(--ok); }
 .status.status-paga-no-prazo { background: transparent; color: var(--ok); padding-left: 0; }
-.status.status-paga-com-atraso { background: rgba(245,158,11,0.15); color: var(--warn); }
+.status.status-paga-com-atraso { background: rgba(245,158,11,0.10); color: var(--warn); }
 .status.status-paga { background: transparent; color: var(--muted); padding-left: 0; }
-.venc-vencida { color: var(--danger); font-weight: 600; }
+.venc-vencida { color: var(--danger-texto); font-weight: 600; }
 .status.status-neutro { background: transparent; color: var(--muted); padding-left: 0; }
-.status.status-zerada { background: rgba(168,168,168,0.15); color: var(--muted); }
+.status.status-zerada { background: rgba(168,168,168,0.10); color: var(--muted); }
 
 /* Valor do Oracle que não bate com o Total Fatura do FattureWeb (ver faturaCols) */
-.valor-divergente { color: var(--danger); font-weight: 600; }
+.valor-divergente { color: var(--danger-texto); font-weight: 600; white-space: nowrap; }
 
-.row-danger { background: rgba(239,68,68,0.05); }
+.row-danger { background: rgba(255,107,94,0.05); }
 .row-warn { background: rgba(245,158,11,0.05); }
 .row-ok { background: rgba(50,202,160,0.06); }
 
@@ -167,6 +189,8 @@ input { flex: 1; max-width: 320px; }
 .banner button { margin-left: 12px; padding: 4px 10px; }
 code { background: var(--panel-2); padding: 2px 6px; border-radius: 3px; font-size: 12px; }
 
+button.primary, button.secondary { display: inline-flex; align-items: center; gap: 8px; }
+button.primary .ico, button.secondary .ico { width: 16px; height: 16px; }
 button.primary {
   background: var(--accent);
   color: #fff;
@@ -196,8 +220,10 @@ button.secondary:hover { background: var(--border); }
 .config-label { color: var(--muted); font-size: 13px; }
 #excel-path { font-size: 12px; word-break: break-all; }
 
-.copyable { cursor: pointer; border-radius: 4px; padding: 1px 4px; transition: background 0.12s; }
+.copyable { cursor: pointer; border-radius: 4px; padding: 1px 4px; transition: background 0.12s; white-space: nowrap; }
 .copyable:hover { background: var(--panel-2); }
+.copyable .ico-copiar { width: 13px; height: 13px; margin-left: 4px; vertical-align: -2px; color: var(--muted); opacity: .6; }
+.copyable:hover .ico-copiar { opacity: 1; color: var(--accent); }
 
 .chips { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .chip {
@@ -251,7 +277,7 @@ button.secondary:hover { background: var(--border); }
 /* Loading */
 #loading {
   position: fixed; inset: 0;
-  background: rgba(15,23,42,0.7);
+  background: rgba(20,20,20,0.75);
   display: flex; justify-content: center; align-items: center;
   z-index: 100;
 }
@@ -272,8 +298,8 @@ input.qi-ate { flex: none; width: 150px; }
 .qi-acoes input[type="text"] { min-width: 260px; }
 .qi-acoes button:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.status.status-qi-nova { background: rgba(50,202,160,0.15); color: var(--ok); }
-.status.status-qi-oracle { background: rgba(168,168,168,0.15); color: var(--muted); }
+.status.status-qi-nova { background: rgba(50,202,160,0.10); color: var(--ok); }
+.status.status-qi-oracle { background: rgba(168,168,168,0.10); color: var(--muted); }
 .status.status-qi-processada { background: rgba(237,233,229,0.10); color: var(--text-2); }
 .qi-quando { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .qi-alerta { color: var(--warn); font-weight: 600; cursor: help; }
@@ -285,7 +311,7 @@ input.qi-ate { flex: none; width: 150px; }
   font-size: 13px; color: var(--text-2);
 }
 .qi-aviso.sucesso { background: rgba(50,202,160,0.10); border-color: var(--ok); }
-.qi-aviso.erro { background: rgba(210,53,50,0.12); border-color: var(--danger); }
+.qi-aviso.erro { background: rgba(255,107,94,0.10); border-color: var(--danger); }
 
 .qi-det { margin-top: 20px; }
 .qi-det summary { cursor: pointer; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
@@ -302,7 +328,7 @@ input.qi-ate { flex: none; width: 150px; }
   background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
   padding: 24px; width: 520px; max-width: 92vw; max-height: 86vh; overflow-y: auto;
 }
-.modal-box h2 { margin: 0 0 14px; color: var(--text); font-size: 18px; }
+.modal-box h2 { margin: 0 0 14px; color: var(--text); font-size: 18px; text-transform: none; letter-spacing: normal; }
 #qi-modal-corpo p { margin-bottom: 10px; line-height: 1.45; }
 #qi-modal-corpo .atencao { color: var(--warn); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
@@ -323,6 +349,6 @@ input.qi-ate { flex: none; width: 150px; }
 .obs-texto { white-space: pre-wrap; margin-top: 4px; line-height: 1.45; }
 .obs-item.pendente { border-left: 3px solid var(--warn); }
 .obs-excluir { background: transparent; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 2px 6px; }
-.obs-excluir:hover { color: var(--danger); }
+.obs-excluir:hover { color: var(--danger-texto); }
 .obs-status { font-size: 12px; margin: 8px 0 0; }
 .obs-status.aviso { color: var(--warn); }

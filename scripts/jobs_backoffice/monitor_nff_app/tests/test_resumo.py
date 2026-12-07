@@ -145,3 +145,41 @@ def test_texto_mudancas_so_aparecem_quando_ha_comparacao():
     assert '🔄 Desde a última abertura (02/12 08:50): 4 faturas chegaram · 1 fatura paga · 2 ficaram vencidas' in t
     zero = {'desde': '2026-12-02T08:50:00', 'chegaram': 0, 'pagas': 0, 'valor_mudou': 0, 'novas_vencidas': []}
     assert 'nada mudou' in _texto([L()], mudancas=zero)
+
+
+# --- série dos cards (variação + minilinha) ---
+def test_meses_ate_atravessa_a_virada_do_ano():
+    assert resumo.meses_ate(2026, 2, 4) == [(2025, 11), (2025, 12), (2026, 1), (2026, 2)]
+    assert resumo.meses_ate(2026, 12, 1) == [(2026, 12)]
+
+
+def test_situacao_mes_contra_hoje():
+    assert resumo.situacao_mes(2026, 11, HOJE) == 'passado'
+    assert resumo.situacao_mes(2025, 12, HOJE) == 'passado'
+    assert resumo.situacao_mes(2026, 12, HOJE) == 'aberto'
+    assert resumo.situacao_mes(2027, 1, HOJE) == 'futuro'
+
+
+def test_serie_mes_fora_da_base_e_buraco_e_nao_e_contado():
+    """Antes de a base começar o montar_mes poria toda usina como 'Atrasada': vira None, e o
+    contar nem é chamado para esse mês."""
+    chamados = []
+    def contar(a, m):
+        chamados.append((a, m))
+        return {'chegou': m}
+    na_base = [{'ano': 2026, 'mes': 12}, {'ano': 2026, 'mes': 10}]
+    s = resumo.serie_dashboard(2026, 12, na_base, contar, n=3, hoje=HOJE)
+    assert s['meses'] == [{'ano': 2026, 'mes': 10}, {'ano': 2026, 'mes': 11}, {'ano': 2026, 'mes': 12}]
+    assert s['contagens'] == [{'chegou': 10}, None, {'chegou': 12}]
+    assert chamados == [(2026, 10), (2026, 12)]
+    assert s['situacao'] == 'aberto'
+
+
+def test_serie_o_ultimo_ponto_e_o_proprio_mes_escolhido():
+    """O card mostra resumo_dashboard do mês e o rodapé compara o último ponto da série com o
+    penúltimo: o último tem que ser o mês escolhido, senão número e variação descasam."""
+    na_base = [{'ano': 2026, 'mes': m} for m in range(1, 13)]
+    s = resumo.serie_dashboard(2026, 9, na_base, lambda a, m: {'mes': m}, n=12, hoje=HOJE)
+    assert s['meses'][-1] == {'ano': 2026, 'mes': 9}
+    assert s['contagens'][-1] == {'mes': 9}
+    assert s['situacao'] == 'passado'

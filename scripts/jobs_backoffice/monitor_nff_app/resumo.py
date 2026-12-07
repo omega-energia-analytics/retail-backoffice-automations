@@ -56,6 +56,42 @@ def contar_mes(f):
     }
 
 
+# --- série dos cards (variação contra o mês anterior + minilinha) ---
+def meses_ate(ano, mes, n):
+    """Os `n` meses que terminam em ano/mes, do mais antigo ao escolhido: [(ano, mes), ...]."""
+    fim = ano * 12 + (mes - 1)
+    return [(i // 12, i % 12 + 1) for i in range(fim - n + 1, fim + 1)]
+
+
+def situacao_mes(ano, mes, hoje):
+    """'passado' (já fechou), 'aberto' (o mês de hoje) ou 'futuro'."""
+    escolhido, atual = (ano, mes), (hoje.year, hoje.month)
+    if escolhido < atual:
+        return 'passado'
+    return 'aberto' if escolhido == atual else 'futuro'
+
+
+def serie_dashboard(ano, mes, meses_na_base, contar, n=12, hoje=None):
+    """Contagens do Dashboard (`contar_mes`) dos `n` meses até ano/mes, para os cards.
+
+    `contar(ano, mes)` devolve as contagens de um mês (a Api passa montar_mes + contar_mes).
+    Mês fora da base vira None, buraco na linha e não zero: antes de a base começar o
+    `montar_mes` poria toda usina como 'Atrasada'. `situacao` é a do mês escolhido.
+
+    A UI mostra a variação SEM julgar (nem verde nem vermelho): os status são medidos contra
+    hoje, então o mês mais velho sempre teve mais tempo para a fatura chegar e ser paga —
+    "melhorou/piorou" entre dois meses seria o efeito do tempo, não da operação.
+    """
+    hoje = hoje or datetime.today()
+    na_base = {(m['ano'], m['mes']) for m in meses_na_base}
+    meses = meses_ate(ano, mes, n)
+    return {
+        "meses": [{"ano": a, "mes": m} for a, m in meses],
+        "contagens": [contar(a, m) if (a, m) in na_base else None for a, m in meses],
+        "situacao": situacao_mes(ano, mes, hoje),
+    }
+
+
 # --- texto do resumo ---
 def _brl(v):
     """R$ 1.234,56 — sem depender do locale da máquina."""

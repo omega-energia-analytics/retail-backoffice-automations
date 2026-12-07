@@ -478,3 +478,22 @@ class Api:
             print(f"[api] ERRO em resumo_dashboard: {e}", flush=True)
             traceback.print_exc()
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def serie_dashboard(self, ano=None, mes=None, n=12):
+        """Contagens dos `n` meses até o escolhido, para a variação e a minilinha dos cards (ver
+        resumo.serie_dashboard). Fatia a base cacheada: são `n` montar_mes, o que o histórico já
+        faz para TODOS os meses a cada carga."""
+        import traceback
+        try:
+            df_merged, df_projetos = self._base()
+            hoje = datetime.today()
+            ano, mes = (int(ano), int(mes)) if ano and mes else (hoje.year, hoje.month)
+            dados = resumo.serie_dashboard(
+                ano, mes, monitor.listar_meses(df_merged, hoje),
+                lambda a, m: resumo.contar_mes(monitor.montar_mes(df_merged, df_projetos, a, m, hoje)),
+                n=int(n), hoje=hoje)
+            return {"ok": True, "data": dados}
+        except Exception as e:
+            print(f"[api] ERRO em serie_dashboard: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}

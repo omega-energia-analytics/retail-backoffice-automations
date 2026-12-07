@@ -591,6 +591,19 @@ em SVG no lugar dos emojis e cards no formato "stat tile". Para quem for mexer:
   selo, e reprovava. O coral de texto é `--danger-texto`, e os selos usam 10% de cor no fundo; as contas
   estão no topo do `styles.css`. Cor nova de texto: calcule o contraste antes, inclusive sobre a linha
   tingida (`row-danger`/`row-warn`) com o hover.
+- **Rodapé do card** = variação contra o mês anterior + minilinha dos últimos 12 meses. Vem de
+  `api.serie_dashboard` → `resumo.serie_dashboard`, que roda mês a mês o mesmo
+  `contar_mes(montar_mes(...))` do card; o último ponto é o próprio número do card.
+  - **Variação neutra, sem verde/vermelho, de propósito.** O status é medido contra hoje, então o mês
+    mais velho sempre teve mais tempo para a fatura chegar e ser paga. Dezembro contra novembro mede
+    o tempo, não a operação. A diferença é absoluta (contagem pequena em %, 3 → 6, é ruído). O hover
+    mostra os dois números e avisa quando o mês ainda não fechou.
+  - **Só nos 7 cards de contagem do mês.** "Chega em até 3 dias" é relativo a hoje (num mês passado
+    daria sempre 0). "Vencidas" e "Vence em até 2 dias" contam todos os meses da janela do *Em
+    aberto*, não só o mês, e a série não bateria com o número do card.
+  - **Mês fora da base é buraco, não zero.** Antes da primeira fatura, o `montar_mes` poria toda usina
+    como "Atrasada". Sem o mês anterior, o rodapé diz "sem comparação". Se a chamada falhar, os cards
+    aparecem sem rodapé (só um aviso no console).
 
 ### Datas: nenhuma fonte concorda com a outra
 

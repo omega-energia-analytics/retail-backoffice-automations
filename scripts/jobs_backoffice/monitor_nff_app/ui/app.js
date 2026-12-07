@@ -98,20 +98,84 @@ const ico = (nome, cls = 'ico-sm') => `<span class="ico ${cls}">${icone(nome)}</
 // O número fica na cor do texto; o status vai no ícone tingido + rótulo, nunca só na cor (o vermelho
 // antigo no número reprovava em contraste). O tom só acende com valor > 0: card zerado não chama
 // atenção. `attrs` são os data-* que o clique lê; `ajuda` é o texto do ⓘ (a regra do número);
-// `medidor` (0–100) desenha a barra.
+// `medidor` (0–100) desenha a barra; `serie` (ver serieDe) liga o rodapé com variação + minilinha.
 function tileHTML(c) {
   const tom = c.tom && c.value > 0 ? c.tom : 'neutro';
   const medidor = c.medidor == null ? '' :
     `<div class="medidor" role="meter" aria-label="${esc(c.medidorRotulo || c.label)}" aria-valuemin="0" ` +
     `aria-valuemax="100" aria-valuenow="${Math.round(c.medidor)}"><span style="width:${Math.max(0, Math.min(100, c.medidor))}%"></span></div>`;
+  const rodape = c.serie ? `<div class="tile-rodape">${deltaHTML(c.serie)}${sparkSVG(c.serie)}</div>` : '';
   return `<div class="tile" role="button" tabindex="0" ${c.attrs || ''} title="${esc(c.dica || 'Ver estas faturas na lista')}">` +
     `<div class="tile-topo"><span class="tile-icone tom-${tom}">${icone(c.icone)}</span>` +
     `<span class="tile-rotulo">${esc(c.label)}</span>` +
     (c.ajuda ? `<span class="tile-info" title="${esc(c.ajuda)}">${icone('info')}</span>` : '') + `</div>` +
     `<div class="tile-valor">${Number(c.value ?? 0).toLocaleString('pt-BR')}</div>${medidor}` +
-    `<div class="tile-sub">${c.sub ? esc(c.sub) : ''}</div></div>`;
+    `<div class="tile-sub">${c.sub ? esc(c.sub) : ''}</div>${rodape}</div>`;
 }
 const pctDe = (parte, todo) => todo ? Math.round(100 * parte / todo) : null;
+
+// --- série dos cards: variação contra o mês anterior + minilinha (api.serie_dashboard) ---
+const MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const rotuloCurto = m => `${MESES_ABREV[m.mes - 1]}/${String(m.ano).slice(2)}`;
+
+// Uma coluna de resumo.contar_mes ao longo dos meses: { valores, rotulos, situacao }. O último ponto é
+// o mês escolhido (o mesmo número do card). Mês fora da base = null: buraco, não zero.
+function serieDe(serie, col) {
+  if (!serie) return null;
+  return {
+    valores: serie.contagens.map(c => (c ? c[col] : null)),
+    rotulos: serie.meses.map(rotuloCurto),
+    situacao: serie.situacao,
+  };
+}
+
+// Variação contra o mês anterior: seta + diferença absoluta (contagem pequena: 3 -> 6 em % é ruído).
+// Sem verde/vermelho de propósito: os status são medidos contra hoje, então o mês mais velho sempre
+// teve mais tempo para a fatura chegar e ser paga — "melhorou/piorou" seria o efeito do tempo.
+function deltaHTML(s) {
+  const n = s.valores.length;
+  const atual = s.valores[n - 1], ant = n > 1 ? s.valores[n - 2] : null;
+  const rotAtual = s.rotulos[n - 1], rotAnt = s.rotulos[n - 2] || 'mês anterior';
+  const antCurto = rotAnt.split('/')[0];
+  if (atual == null || ant == null) {
+    return `<span class="delta sem" title="Sem ${esc(rotAnt)} na base para comparar">sem comparação</span>`;
+  }
+  const aviso = s.situacao === 'passado' ? '' : ` · ${rotAtual} ainda não fechou: o número ainda muda`;
+  const titulo = `${rotAtual}: ${atual} · ${rotAnt}: ${ant}${aviso}`;
+  const dif = atual - ant;
+  if (dif === 0) return `<span class="delta" title="${esc(titulo)}">= <span class="vs">igual a ${esc(antCurto)}</span></span>`;
+  return `<span class="delta" title="${esc(titulo)}">${dif > 0 ? '▲' : '▼'} ${Math.abs(dif).toLocaleString('pt-BR')} ` +
+         `<span class="vs">vs ${esc(antCurto)}</span></span>`;
+}
+
+// Minilinha: linha no cinza de apoio, o mês escolhido em destaque (o desenho do monitor de faturas,
+// mais estreito: o card aqui tem 190px). Hover em cada mês mostra o valor dele.
+function sparkSVG(s) {
+  const W = 84, H = 30, P = 4, n = s.valores.length;
+  const nums = s.valores.filter(v => v != null);
+  if (nums.length < 2) return `<svg class="spark" width="${W}" height="${H}" aria-hidden="true"></svg>`;
+  let lo = Math.min(...nums), hi = Math.max(...nums);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const x = i => P + i * (W - 2 * P) / (n - 1);
+  const y = v => H - P - (v - lo) * (H - 2 * P) / (hi - lo);
+  let d = '', caneta = false;
+  s.valores.forEach((v, i) => {
+    if (v == null) { caneta = false; return; }
+    d += `${caneta ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    caneta = true;
+  });
+  const ult = s.valores[n - 1];
+  const ponto = ult != null
+    ? `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(ult).toFixed(1)}" r="3.5" fill="var(--serie-destaque)" stroke="var(--panel)" stroke-width="2"/>`
+    : '';
+  const passo = (W - 2 * P) / (n - 1);
+  const alvos = s.valores.map((v, i) =>
+    `<rect x="${(x(i) - passo / 2).toFixed(1)}" y="0" width="${passo.toFixed(1)}" height="${H}" fill="transparent">` +
+    `<title>${esc(s.rotulos[i])}: ${v == null ? 'sem dado' : v.toLocaleString('pt-BR')}</title></rect>`).join('');
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Últimos ${n} meses">` +
+    `<path d="${d}" fill="none" stroke="var(--serie-referencia)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `${ponto}${alvos}</svg>`;
+}
 
 function mesLabel(m) { return `${MESES_NOMES[m.mes - 1]}/${m.ano}`; }
 function mesKey(m) { return `${m.ano}-${m.mes}`; }
@@ -1103,6 +1167,15 @@ async function loadDashboard() {
   console.log('[loadDashboard] resumo retornou:', resumo);
   if (!resumo) return;
 
+  // Série dos 12 meses até o escolhido (rodapé dos cards). Falha aqui não derruba o Dashboard: os
+  // cards saem sem rodapé, como antes.
+  let serie = null;
+  try {
+    const r = await api().serie_dashboard(m.ano, m.mes, 12);
+    if (r && r.ok) serie = r.data;
+    else console.warn('[loadDashboard] série dos cards indisponível:', r && r.error);
+  } catch (e) { console.warn('[loadDashboard] série dos cards falhou:', e); }
+
   // `chip` é o filtro que a lista de Faturas assume ao clicar no card. O dashboard
   // é só o placar; a lista de qualquer número mora em Faturas.
   // Vencidas e "vence ≤2d" olham a janela inteira de "Em aberto", não só o mês do seletor: a
@@ -1131,6 +1204,10 @@ async function loadDashboard() {
 
   // Dois grupos: a pergunta "chegou?" (contra a Data Esperada) e a pergunta "pagou?" (contra o
   // vencimento). Mesmos números e cliques de antes; o medidor é a fração já resolvida de cada grupo.
+  // Rodapé (variação + minilinha) só nos cards que são contagem do mês: "Chega em até 3 dias" só
+  // existe no mês aberto (mês fechado não tem pendente), e Vencidas / Vence em até 2 dias são da
+  // janela do Em aberto, sem série mensal.
+  const daSerie = col => serieDe(serie, col);
   const chegaram = resumo.chegou + resumo.chegou_atrasada;
   const pctChegou = pctDe(chegaram, resumo.total_projetos);
   const aPagarTotal = resumo.pagas + resumo.nao_pagas;   // sem zeradas e canceladas: não há o que pagar
@@ -1139,13 +1216,13 @@ async function loadDashboard() {
     { titulo: 'Chegada das faturas', cards: [
       { label: 'Projetos no mês', icone: 'sol', value: resumo.total_projetos, chip: 'all',
         sub: pctChegou == null ? '' : `${chegaram} já chegaram (${pctChegou}%)`, medidor: pctChegou,
-        medidorRotulo: 'Faturas que já chegaram',
+        medidorRotulo: 'Faturas que já chegaram', serie: daSerie('total_projetos'),
         ajuda: 'Uma linha por usina no mês escolhido. O medidor é a parte cuja fatura já chegou, no prazo ou atrasada.' },
-      { label: 'Chegou', icone: 'inbox', tom: 'bom', value: resumo.chegou, chip: 'chegou',
+      { label: 'Chegou', icone: 'inbox', tom: 'bom', value: resumo.chegou, chip: 'chegou', serie: daSerie('chegou'),
         ajuda: 'A fatura chegou até a Data Esperada (o dia do projeto em PROJETOS).' },
       { label: 'Chegou atrasada', icone: 'relogio', tom: 'aviso', value: resumo.chegou_atrasada, chip: 'chegou_atr',
-        ajuda: 'A fatura chegou depois da Data Esperada.' },
-      { label: 'Atrasadas', icone: 'alerta', tom: 'ruim', value: resumo.atrasadas, chip: 'atrasadas',
+        serie: daSerie('chegou_atrasada'), ajuda: 'A fatura chegou depois da Data Esperada.' },
+      { label: 'Atrasadas', icone: 'alerta', tom: 'ruim', value: resumo.atrasadas, chip: 'atrasadas', serie: daSerie('atrasadas'),
         ajuda: 'A fatura ainda não chegou e a Data Esperada já passou.' },
       { label: 'Chega em até 3 dias', icone: 'ampulheta', tom: 'aviso', value: resumo.proximas_vencimento, chip: 'vence3',
         sub: `de ${resumo.pendentes} pendente${resumo.pendentes === 1 ? '' : 's'}`,
@@ -1154,13 +1231,13 @@ async function loadDashboard() {
     { titulo: 'Pagamento', cards: [
       { label: 'Pagas', icone: 'nota', tom: 'bom', value: resumo.pagas, chip: 'pagas',
         sub: pctPago == null ? '' : `${pctPago}% do que há para pagar`, medidor: pctPago,
-        medidorRotulo: 'Faturas pagas',
+        medidorRotulo: 'Faturas pagas', serie: daSerie('pagas'),
         ajuda: 'Chegaram e já constam como pagas: data de pagamento no Oracle, PAGAMENTO da usinas_geracao ou parcela "Totalmente paga". O medidor é a parte paga do que precisa ser pago: zeradas e NFFs canceladas ficam fora da conta.' },
-      { label: 'A pagar', icone: 'ticket', tom: 'aviso', value: resumo.nao_pagas, chip: 'pagar',
+      { label: 'A pagar', icone: 'ticket', tom: 'aviso', value: resumo.nao_pagas, chip: 'pagar', serie: daSerie('nao_pagas'),
         ajuda: 'Chegaram e ainda não foram pagas. Fatura zerada e NFF cancelada no Oracle ficam de fora: não há o que pagar.' },
       cardVencidas,
       cardVenceLogo,
-      { label: 'Zeradas', icone: 'menos', value: resumo.zeradas, chip: 'zeradas',
+      { label: 'Zeradas', icone: 'menos', value: resumo.zeradas, chip: 'zeradas', serie: daSerie('zeradas'),
         ajuda: 'Chegaram com Total Fatura zero no FattureWeb e não foram pagas: não precisam ser pagas.' },
     ] },
   ];

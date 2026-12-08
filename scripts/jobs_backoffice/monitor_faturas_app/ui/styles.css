@@ -103,7 +103,8 @@ select:disabled { opacity: .5; }
 .tile-valor.vazio { color: var(--muted); font-weight: 500; }
 .tile-sub { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .tile-rodape { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; }
-.spark { flex: none; overflow: visible; }
+/* Encolhe (mantendo a proporção, ancorada à direita) quando a variação ao lado é larga; sem isso a linha vaza do card. */
+.spark { flex: 0 1 116px; min-width: 56px; max-width: 116px; height: 34px; overflow: visible; }
 
 .delta { font-size: 12px; font-weight: 700; white-space: nowrap; }
 .delta .vs { font-weight: 400; color: var(--muted); }

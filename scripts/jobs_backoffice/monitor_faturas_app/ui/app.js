@@ -391,7 +391,7 @@ function deltaHTML(col, p) {
 
 // Minilinha: linha no cinza de apoio, o mês escolhido em destaque. Mês sem dado é buraco, não zero.
 function sparkSVG(valores, rotulos, unidade) {
-  const W = 116, H = 34, P = 4, n = valores.length;
+  const W = 116, H = 34, P = 5, n = valores.length; // P >= raio do ponto (3,5) + metade do contorno (1)
   const nums = valores.filter(v => v != null);
   if (nums.length < 2) return `<svg class="spark" width="${W}" height="${H}" aria-hidden="true"></svg>`;
   let lo = Math.min(...nums), hi = Math.max(...nums);
@@ -412,7 +412,7 @@ function sparkSVG(valores, rotulos, unidade) {
   const alvos = valores.map((v, i) =>
     `<rect x="${(x(i) - passo / 2).toFixed(1)}" y="0" width="${passo.toFixed(1)}" height="${H}" fill="transparent">` +
     `<title>${esc(rotulos[i])}: ${esc(fmt(v, unidade))}</title></rect>`).join('');
-  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Últimos ${n} meses">` +
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid meet" role="img" aria-label="Últimos ${n} meses">` +
     `<path d="${d}" fill="none" stroke="var(--serie-referencia)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>` +
     `${ponto}${alvos}</svg>`;
 }

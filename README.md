@@ -14,8 +14,9 @@ corrigir e evoluir.
 
 | Automação | O que resolve | Onde | Doc |
 | --- | --- | --- | --- |
-| **Monitor NFF** (app desktop) | Por usina e por mês: a fatura CUSD chegou? no prazo? foi paga? Inclui a tela **QuickInvoices Usinas** (ver abaixo) | `scripts/jobs_backoffice/monitor_nff_app/` | [README](scripts/jobs_backoffice/monitor_nff_app/README.md) |
-| **Monitor de Faturas** (app desktop) | Por mês e distribuidora (uma, várias ou todas): pagamento das faturas da distribuidora (no prazo, pendente, multa), faturamento e recebimento Serena, compensação e energia injetada. Telas Visão geral (com "Copiar resumo" para o Teams), Por distribuidora, Evolução e Detalhe (a Eli escolhe os indicadores), todas com export para Excel. Feito com a Eli; lê a view dbt `V_MONITOR_FATURAS` | `scripts/jobs_backoffice/monitor_faturas_app/` | [README](scripts/jobs_backoffice/monitor_faturas_app/README.md) |
+| **Monitor NFF** (app desktop) | Por usina e por mês: a fatura CUSD chegou? no prazo? foi paga? Lê a view dbt `V_MONITOR_NFF`; os cards do Dashboard mostram a variação contra o mês anterior. Inclui a tela **QuickInvoices Usinas** (ver abaixo) | `scripts/jobs_backoffice/monitor_nff_app/` | [README](scripts/jobs_backoffice/monitor_nff_app/README.md) |
+| **Monitor de Faturas** (app desktop) | Por mês e distribuidora (uma, várias ou todas): pagamento das faturas da distribuidora (no prazo, pendente, multa), faturamento e recebimento Serena, compensação e energia injetada. Telas Visão geral (cards com variação contra o mês anterior e minilinha de 12 meses, e "Copiar resumo" para o Teams), Por distribuidora, Evolução e Detalhe (a Eli escolhe os indicadores), todas com export para Excel. Feito com a Eli; lê a view dbt `V_MONITOR_FATURAS` | `scripts/jobs_backoffice/monitor_faturas_app/` | [README](scripts/jobs_backoffice/monitor_faturas_app/README.md) |
+| **Monitor Observability** (app desktop) | Acompanha a esteira em uma janela, só leitura: deploys do GitHub Actions, execuções do Prefect (tags `retail` + `backoffice`) e os dois KPIs da CUSD das usinas (% das NFFs lançadas pela automação e faturas não pagas no prazo) | `scripts/jobs_backoffice/observability/monitor_observability_app/` | [README](scripts/jobs_backoffice/observability/monitor_observability_app/README.md) |
 | **NFF de parceiros** | Preenche a planilha ADFDI do Oracle com as NFFs de Débito dos contratos de parceiros | `scripts/jobs_backoffice/faturamento_parceiros/` | [README](scripts/jobs_backoffice/faturamento_parceiros/README.md) |
 | **Quick Invoices CUSD** | Preenche a planilha ADFDI com as NFFs CUSD das usinas (respeitando a lista de bloqueio). Dois jeitos de rodar: o notebook `scripts/notebooks/nb_quick_invoices.ipynb` ou a tela **⚡ QuickInvoices Usinas** do Monitor NFF | `scripts/app/create_quick_invoices.py` | header do arquivo + [`conf`](scripts/conf/conf_cusd_invoices.yml) + [seção no README do monitor](scripts/jobs_backoffice/monitor_nff_app/README.md#quickinvoices-usinas-o-notebook-dentro-do-monitor-em-dois-passos) |
 | **HistRateio** | Consolida o rateio do mês de uma distribuidora no histórico, com acrônimo e CC | `scripts/jobs_backoffice/monit_hist_usina.py` | [MONIT_HIST_USINA.md](scripts/jobs_backoffice/MONIT_HIST_USINA.md) |
@@ -40,12 +41,12 @@ envio aceita até **100 NFFs por vez** (limite da aba NFFs do template). Só o e
 
 ```text
 scripts/
-├── app/                  # automações de faturamento CUSD (Quick Invoices, controle de pagamento)
+├── app/                  # automações de faturamento CUSD (Quick Invoices e seu log, controle de pagamento)
 ├── conf/                 # configuração: queries registradas, de/para, lista de usinas bloqueadas
 ├── sql/                  # uma query por arquivo; o código chama pelo nome lógico do conf
 ├── utils/                # conexão Snowflake / Microsoft Graph, logs, helpers compartilhados
-├── jobs_backoffice/      # os jobs do time (ver tabela acima)
-│   └── tests/            # testes dos jobs
+├── jobs_backoffice/      # os jobs e apps do time (ver tabela acima)
+│   └── tests/            # testes dos jobs (parceiros, log do Quick Invoices, KPIs da CUSD)
 ├── notebooks/            # exploração e material de estudo (notebooks não são versionados)
 └── paths.py              # resolve conf/ e sql/ a partir de qualquer pasta
 ```
@@ -148,17 +149,21 @@ Depois é só rodar o arquivo:
 ```powershell
 python scripts\jobs_backoffice\monitor_nff_app\main.py
 python scripts\jobs_backoffice\monitor_faturas_app\main.py
+python scripts\jobs_backoffice\observability\monitor_observability_app\main.py
 python scripts\jobs_backoffice\faturamento_parceiros\gera_nff_parceiros.py
 ```
 
-**Warehouse do Snowflake.** O `SF_WAREHOUSE` do `.env` costuma ter fila a partir do meio-dia. No
-Monitor de Faturas dá para trocar só o warehouse do app, sem mexer no `.env` (os outros jobs usam
-o `SF_WAREHOUSE`):
+**Warehouse do Snowflake.** O `SF_WAREHOUSE` do `.env` costuma ter fila a partir do meio-dia. Uma
+variável de ambiente definida no terminal vale mais que o `.env`, então dá para trocar o warehouse
+sem editar o arquivo, para qualquer job ou app:
 
 ```powershell
-$env:MONITOR_FATURAS_WAREHOUSE = "SERENA_WH_XS"   # vale só para este terminal
-python scripts\jobs_backoffice\monitor_faturas_app\main.py
+$env:SF_WAREHOUSE = "SERENA_WH_XS"   # vale só para este terminal
+python scripts\jobs_backoffice\monitor_nff_app\main.py
 ```
+
+O Monitor de Faturas também aceita `MONITOR_FATURAS_WAREHOUSE`, que ganha do `SF_WAREHOUSE` só nele.
+Para abrir o DevTools dele, `MONITOR_FATURAS_DEBUG=1` (no Observability, `python main.py --debug`).
 
 Muitos scripts têm um **bloco de configuração no topo** (mês de referência, distribuidora, pasta de
 entrada). Confira esse bloco antes de rodar — e veja a seção abaixo antes de commitar a alteração.
@@ -172,7 +177,8 @@ python -m pytest scripts\jobs_backoffice\monitor_nff_app\tests -v
 python -m pytest scripts\jobs_backoffice\monitor_faturas_app\tests -v
 ```
 
-Os testes não acessam Snowflake, Graph nem os seus arquivos reais. Rodam offline.
+Os testes não acessam Snowflake, Graph nem os seus arquivos reais. Rodam offline. Os testes do
+Observability (regra dos KPIs) ficam na primeira pasta, `jobs_backoffice/tests`.
 
 ---
 

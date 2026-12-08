@@ -26,7 +26,7 @@ cd scripts\jobs_backoffice\monitor_faturas_app
 
 | Tela | O que responde |
 |---|---|
-| **Visão geral** | Um card por indicador, em 6 grupos: valor do mês, variação contra o mês anterior e minilinha dos últimos 12 meses. Clicar no card abre a Evolução dele. O Excel leva um indicador por linha, com o mês anterior e a variação. **Copiar resumo** põe na área de transferência um texto para colar no Teams: um card por linha, com a variação e, com 2 ou mais distribuidoras no recorte, "as que mais pedem atenção" (menor % no prazo, maior pendente, mais não capturadas, mais cadastro divergente, menor base faturada). |
+| **Visão geral** | Um card por indicador, em 5 grupos (pedido da Eli de 08/12/2026: Pagamento, Compensação, Pendências, Base e faturamento, Recebimento): valor do mês, variação contra o mês anterior e minilinha dos últimos 12 meses. Clicar no card abre a Evolução dele. O Excel leva um indicador por linha, com o mês anterior e a variação. **Copiar resumo** põe na área de transferência um texto para colar no Teams: um card por linha, com a variação e, com 2 ou mais distribuidoras no recorte, "as que mais pedem atenção" (menor % no prazo, maior pendente, mais não capturadas, mais cadastro divergente, menor base faturada). |
 | **Por distribuidora** | O mês escolhido, uma linha por distribuidora + **Total**. Clicar numa linha abre a Visão geral dela. O Excel leva todas as colunas. |
 | **Evolução** | Um indicador mês a mês (12, 24 meses ou tudo), com tabela embaixo. Com uma distribuidora escolhida e indicador em %, mostra também a linha de todas as distribuidoras para comparar. |
 | **Detalhe** | Pedido da Eli (04/12/2026): os indicadores da Visão geral numa tabela, escolhendo **quais colunas** aparecem (lista agrupada como os cards, com busca, Todos, Principais e Limpar) e **quais linhas**: *Por distribuidora* (o mês + Total) ou *Mês a mês* (12, 24 meses ou tudo, da distribuidora escolhida ou de todas; sem total, porque somar meses contaria a mesma UC uma vez por mês). O Excel leva exatamente o que está na tela, na ordem da tela. |
@@ -68,7 +68,7 @@ A barra lateral mostra **de qual objeto o app está lendo** (com selo DEV/PROD).
 
 ## De onde vem cada coluna e a regra de negócio
 
-A view tem 25 colunas: 2 chaves e 23 indicadores. **Tudo é calculado no dbt**, no projeto
+A view tem 25 colunas: 2 chaves e 23 indicadores; o app lê 24 (a `KWH_ENERGIA_DISPONIVEL`, sempre nula, saiu da SELECT em 08/12/2026). **Tudo é calculado no dbt**, no projeto
 `serena-analytics/retail-backoffice` (modelo `marts/v_monitor_faturas.sql` e a cadeia
 `staging/v_monitor_faturas/stg_01…stg_06`); o app só lê a view e junta linhas. O texto oficial de cada
 coluna é o `description` de `models/schemas/v_monitor_faturas.yml`, que vira o `COMMENT` da view. As
@@ -172,7 +172,7 @@ Leem a fatura Serena (`stg_03`), pelo `TOTAL_FATURAMENTO` (nulo conta 0).
 | Coluna (rótulo na tela) | Origem | Regra de negócio | Total no app |
 |---|---|---|---|
 | `KWH_ENERGIA_INJETADA` (Energia injetada) | Saldos (`stg_05`) | Soma de `ENERGIA_INJETADA` da `fattureweb_saldos` por mês e distribuidora, em kWh. A tabela já trata COELBA e CELPE (que não informam compensado em kWh). Calculada por **balanço de saldo**, então **pode ser negativa** numa UC. Nula quando os saldos não têm linha no mês. A Eli tinha citado colunas da `v_fattureweb_faturamento`, mas a indicada para COELBA/CELPE é valor em R$, não kWh; ela aprovou esta fonte em 04/12/2026. | soma |
-| `KWH_ENERGIA_DISPONIVEL` (Energia disponível) | — | **Reservada, sempre nula.** Ainda não há fonte para a energia disponível para rateio (a Eli está vendo com o Leo). | soma (hoje sempre vazio) |
+| `KWH_ENERGIA_DISPONIVEL` | — | **Não lida pelo app** desde 08/12/2026. A view ainda a publica, sempre nula. A Eli pediu para trocá-la por energia faturada. | — |
 
 ### Listas de status (exclusão, de propósito)
 
@@ -250,7 +250,7 @@ de um jeito (`indicadores.agregar`):
 - **A cor da variação depende do sentido do indicador** (`sentido` no catálogo): subir multa é ruim,
   subir % no prazo é bom. Volume (R$ pago, UCs) fica neutro, porque cresce com a base. Sempre com
   seta ▲▼, nunca só cor.
-- **Colunas reservadas** (`VALOR_TICKET_MEDIO_FATURAS`, `KWH_ENERGIA_DISPONIVEL`, sempre nulas na
+- **Colunas reservadas** (`VALOR_TICKET_MEDIO_FATURAS`, sempre nula na
   view) aparecem como card tracejado "em breve". Quando a view preencher, o card passa a mostrar o valor
   sozinho.
 - **Colunas explícitas no `.sql`** e o teste `test_catalogo_cobre_a_sql`: coluna renomeada na view

@@ -118,9 +118,6 @@ COLUNAS = {
         rotulo='Energia injetada', unidade='kwh', sentido=0,
         ajuda='Energia injetada nas UCs da base no mês (fattureweb_saldos, a fonte oficial de '
               'saldo). Calculada por balanço de saldo: pode ser negativa numa UC.'),
-    'KWH_ENERGIA_DISPONIVEL': dict(
-        rotulo='Energia disponível', unidade='kwh', sentido=0, reservada=True,
-        ajuda='Reservada na view: ainda não há fonte para a energia disponível para rateio.'),
 }
 for _c in COLUNAS.values():
     _c.setdefault('reservada', False)
@@ -139,41 +136,42 @@ RAZOES = {
 SEM_AGREGACAO = ['VALOR_TICKET_MEDIO_FATURAS']
 SOMAVEIS = [c for c in COLUNAS if c not in RAZOES and c not in SEM_AGREGACAO]
 
+# Ordem pedida pela Eli (08/12/2026): pagamento, pendências, base e faturamento, recebimento. A
+# compensação são faturas pagas, então fica colada no pagamento. A Energia deixou de ser grupo:
+# a injetada foi para Base e faturamento (ao lado da faturada, quando a view a publicar).
 GRUPOS = [
-    dict(id='base', titulo='Base e faturamento Serena'),
     dict(id='pagamento', titulo='Pagamento das faturas da distribuidora'),
-    dict(id='pendencias', titulo='Pendências de pagamento'),
     dict(id='compensacao', titulo='Compensação de energia nas faturas pagas'),
+    dict(id='pendencias', titulo='Pendências de pagamento'),
+    dict(id='base', titulo='Base e faturamento Serena'),
     dict(id='recebimento', titulo='Recebimento das faturas Serena'),
-    dict(id='energia', titulo='Energia'),
 ]
 
 # Um card = uma coluna principal (valor grande, variação e minilinha) + opcionalmente uma
 # secundária na linha de baixo, lida como "<valor> <sub_rotulo>" ('15.758 UCs faturadas').
-# Juntar em pares (% + R$, R$ + quantidade) deixa 17 cards para 23 colunas sem esconder nenhuma.
+# Juntar em pares (% + R$, R$ + quantidade) deixa 16 cards para 22 colunas sem esconder nenhuma.
 CARDS = [
-    dict(grupo='base', col='QTD_UCS_ATIVAS', icone='ucs'),
-    dict(grupo='base', col='PCT_FATURADO', sub='QTD_UCS_FATURADAS', sub_rotulo='UCs faturadas',
-         icone='doc-check', medidor=True),
-    dict(grupo='base', col='VALOR_FATURADO', icone='doc'),
-    dict(grupo='base', col='VALOR_TICKET_MEDIO_FATURAS', icone='ticket'),
     dict(grupo='pagamento', col='VALOR_PAGO', sub='QTD_FATURAS_PAGAS', sub_rotulo='faturas pagas', icone='nota'),
     dict(grupo='pagamento', col='PCT_PAGO_NO_PRAZO', sub='VALOR_PAGO_NO_PRAZO', sub_rotulo='pagos no prazo',
          icone='cal-ok', medidor=True),
     dict(grupo='pagamento', col='PCT_PAGO_FORA_DO_PRAZO', sub='VALOR_PAGO_FORA_DO_PRAZO',
          sub_rotulo='pagos fora do prazo', icone='cal-x'),
     dict(grupo='pagamento', col='VALOR_MULTA_POR_ATRASO', icone='alerta'),
-    dict(grupo='pendencias', col='VALOR_PENDENTE_DE_PAGAMENTO', icone='ampulheta'),
-    dict(grupo='pendencias', col='QTD_FATURAS_NAO_CAPTURADAS', icone='inbox'),
-    dict(grupo='pendencias', col='QTD_FATURAS_CADASTRO_DIVERGENTE', icone='user-x'),
     dict(grupo='compensacao', col='QTD_FATURAS_PAGAS_COM_COMPENSACAO', sub='VALOR_PAGO_COM_COMPENSACAO',
          sub_rotulo='pagos', icone='raio'),
     dict(grupo='compensacao', col='QTD_FATURAS_PAGAS_SEM_COMPENSACAO', sub='VALOR_PAGO_SEM_COMPENSACAO',
          sub_rotulo='pagos', icone='raio-off'),
+    dict(grupo='pendencias', col='VALOR_PENDENTE_DE_PAGAMENTO', icone='ampulheta'),
+    dict(grupo='pendencias', col='QTD_FATURAS_NAO_CAPTURADAS', icone='inbox'),
+    dict(grupo='pendencias', col='QTD_FATURAS_CADASTRO_DIVERGENTE', icone='user-x'),
+    dict(grupo='base', col='QTD_UCS_ATIVAS', icone='ucs'),
+    dict(grupo='base', col='PCT_FATURADO', sub='QTD_UCS_FATURADAS', sub_rotulo='UCs faturadas',
+         icone='doc-check', medidor=True),
+    dict(grupo='base', col='VALOR_FATURADO', icone='doc'),
+    dict(grupo='base', col='KWH_ENERGIA_INJETADA', icone='sol'),
+    dict(grupo='base', col='VALOR_TICKET_MEDIO_FATURAS', icone='ticket'),
     dict(grupo='recebimento', col='VALOR_FATURAS_SERENA_RECEBIDO', icone='check'),
     dict(grupo='recebimento', col='VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO', icone='relogio'),
-    dict(grupo='energia', col='KWH_ENERGIA_INJETADA', icone='sol'),
-    dict(grupo='energia', col='KWH_ENERGIA_DISPONIVEL', icone='bateria'),
 ]
 for _c in CARDS:
     _c.setdefault('sub', None)

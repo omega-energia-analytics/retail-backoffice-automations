@@ -9,6 +9,9 @@
 -- em vez de virar um card vazio. Coluna nova na view não aparece no app até entrar aqui E no
 -- catálogo (o teste test_catalogo_cobre_a_sql confere as duas pontas).
 --
+-- [08/12/2026] KWH_ENERGIA_DISPONIVEL deixou de ser lida: a Eli pediu para trocá-la por energia
+-- faturada. A view ainda publica a coluna (sempre nula); sai da SELECT e do catálogo do app.
+--
 -- [04/12/2026] Trocado de RETAIL_DEV para RETAIL_PROD: a view foi promovida no mesmo dia em que
 -- nasceu em DEV. A barra lateral do app mostra de qual banco está lendo (selo DEV/PROD).
 SELECT
@@ -35,6 +38,5 @@ SELECT
     QTD_FATURAS_NAO_CAPTURADAS,
     VALOR_FATURAS_SERENA_RECEBIDO,
     VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO,
-    KWH_ENERGIA_INJETADA,
-    KWH_ENERGIA_DISPONIVEL
+    KWH_ENERGIA_INJETADA
 FROM RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS

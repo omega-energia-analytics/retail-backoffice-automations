@@ -50,9 +50,10 @@ def _quando(iso):
         return ''
 
 
-def recorte_txt(distribuidoras):
+def recorte_txt(distribuidoras, tipo=None):
     lista = ind._lista(distribuidoras)
-    return ', '.join(lista) if lista else 'Todas as distribuidoras'
+    t = ind._tipo(tipo)
+    return (', '.join(lista) if lista else 'Todas as distribuidoras') + (f' · {t}' if t else '')
 
 
 def _variacao(p, col):
@@ -82,6 +83,10 @@ def _linha_card(card, p):
     if sv is not None:
         sm = ind.COLUNAS[card['sub']]
         txt += f" · {fmt(sv, sm['unidade'])} {card['sub_rotulo'] or sm['rotulo'].lower()}"
+    for ex in card['extras']:
+        ev = p['valores'].get(ex['col'])
+        if ev is not None:
+            txt += f" · {fmt(ev, ind.COLUNAS[ex['col']]['unidade'])} {ex['rotulo']}"
     return txt
 
 
@@ -98,13 +103,13 @@ def _destaques(linhas, top):
     return out
 
 
-def texto_resumo(df, mes, distribuidoras=None, base_em=None, hoje=None, top=3):
-    """Resumo do mês e do recorte (uma, várias ou todas as distribuidoras) em texto simples."""
+def texto_resumo(df, mes, distribuidoras=None, base_em=None, hoje=None, top=3, tipo=None):
+    """Resumo do mês e do recorte (distribuidoras e tipo de pessoa) em texto simples."""
     hoje = hoje or datetime.today()
-    p = ind.painel(df, mes, distribuidoras, hoje.date() if isinstance(hoje, datetime) else hoje)
+    p = ind.painel(df, mes, distribuidoras, hoje.date() if isinstance(hoje, datetime) else hoje, tipo=tipo)
     escolhidas = ind._lista(distribuidoras)
     out = [f"📊 Monitor de Faturas — {DIAS_SEMANA[hoje.weekday()]}, {hoje.strftime('%d/%m/%Y')}",
-           f"{MESES[int(mes[5:7]) - 1]}/{mes[:4]} · {recorte_txt(escolhidas)}"]
+           f"{MESES[int(mes[5:7]) - 1]}/{mes[:4]} · {recorte_txt(escolhidas, tipo)}"]
     if base_em:
         out.append(f'Base consultada em {_quando(base_em)}')
 
@@ -126,7 +131,7 @@ def texto_resumo(df, mes, distribuidoras=None, base_em=None, hoje=None, top=3):
         if linhas:
             out += ['', g['titulo']] + linhas
 
-    por_dist = ind.por_distribuidora(df, mes)['linhas']
+    por_dist = ind.por_distribuidora(df, mes, tipo=tipo)['linhas']
     if escolhidas:
         por_dist = [l for l in por_dist if l['DISTRIBUIDORA'] in escolhidas]
     if len(por_dist) >= 2:

@@ -78,3 +78,23 @@ def test_formato_brasileiro_sem_locale():
     assert resumo.fmt(98.74, 'pct') == '98,74%'
     assert resumo.fmt(17241, 'qtd') == '17.241'
     assert resumo.fmt(1500.4, 'kwh') == '1.500 kWh'
+
+
+def test_resumo_leva_o_tipo_no_cabecalho_e_recorta_pelos_mesmos_numeros_do_painel():
+    df = base(
+        _nov('A', TIPO_PESSOA='PF', VALOR_PAGO=100.0, QTD_FATURAS_PAGAS=4.0),
+        _nov('A', TIPO_PESSOA='PJ', VALOR_PAGO=900.0, QTD_FATURAS_PAGAS=6.0),
+    )
+    t = resumo.texto_resumo(df, '2026-11', None, hoje=HOJE, tipo='PF')
+    assert t.splitlines()[1] == 'Novembro/2026 · Todas as distribuidoras · PF'
+    assert '• Pago às distribuidoras: R$ 100,00 · 4 faturas pagas' in t
+    assert 'PF' not in resumo.texto_resumo(df, '2026-11', None, hoje=HOJE).splitlines()[1]
+
+
+def test_card_de_compensacao_leva_ticket_consumo_e_pct_na_mesma_linha():
+    df = base(_nov('A', QTD_FATURAS_PAGAS_COM_COMPENSACAO=2.0, VALOR_PAGO_COM_COMPENSACAO=600.0,
+                   KWH_CONSUMO_PAGAS_COM_COMPENSACAO=2000.0, QTD_FATURAS_PAGAS_COM_COMPENSACAO_COM_CONSUMO=2.0,
+                   KWH_ENERGIA_FATURADA=1000.0, KWH_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO=750.0))
+    t = resumo.texto_resumo(df, '2026-11', None, hoje=HOJE)
+    assert ('• Pagas com compensação: 2 · R$ 600,00 pagos · R$ 300,00 ticket médio · '
+            '1.000 kWh de consumo por fatura · 75,00% da energia faturada') in t

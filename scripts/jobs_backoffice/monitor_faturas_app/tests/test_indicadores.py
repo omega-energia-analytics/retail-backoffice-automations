@@ -1,7 +1,7 @@
 """Regras de junção do Monitor de Faturas (indicadores.py), sem Snowflake.
 
-As linhas imitam a V_MONITOR_FATURAS: uma por mês + distribuidora, percentuais já calculados
-por linha e nulos onde a fonte não tem dado."""
+As linhas imitam a V_MONITOR_FATURAS: uma por mês + distribuidora + tipo de pessoa, percentuais já
+calculados por linha e nulos onde a fonte não tem dado."""
 import re
 from datetime import date
 
@@ -15,8 +15,8 @@ HOJE = date(2026, 12, 4)
 
 
 def linha(mes, dist, **valores):
-    base = {c: None for c in ind.COLUNAS}
-    base.update(MES_REFERENCIA=date(int(mes[:4]), int(mes[5:]), 1), DISTRIBUIDORA=dist)
+    base = {c: None for c in ind.LIDAS}
+    base.update(MES_REFERENCIA=date(int(mes[:4]), int(mes[5:]), 1), DISTRIBUIDORA=dist, TIPO_PESSOA='PJ')
     base.update(valores)
     return base
 
@@ -92,12 +92,116 @@ def test_recorte_vazio_e_tudo_nulo():
     assert all(v is None for v in ind.agregar(df.iloc[0:0]).values())
 
 
-def test_ticket_medio_so_vale_para_uma_linha():
-    um = base(linha('2026-11', 'A', VALOR_TICKET_MEDIO_FATURAS=150.0))
-    dois = base(linha('2026-11', 'A', VALOR_TICKET_MEDIO_FATURAS=150.0),
-                linha('2026-11', 'B', VALOR_TICKET_MEDIO_FATURAS=90.0))
-    assert ind.agregar(um)['VALOR_TICKET_MEDIO_FATURAS'] == 150.0
-    assert ind.agregar(dois)['VALOR_TICKET_MEDIO_FATURAS'] is None   # média não soma
+# --- derivadas: razão de somas, nunca média de médias ----------------------------------------------------
+def test_ticket_medio_do_total_e_soma_de_valor_sobre_soma_de_faturas_nao_media_de_medias():
+    df = base(
+        linha('2026-11', 'A', VALOR_PAGO_COM_COMPENSACAO=10.0, QTD_FATURAS_PAGAS_COM_COMPENSACAO=1.0,
+              VALOR_PAGO_SEM_COMPENSACAO=500.0, QTD_FATURAS_PAGAS_SEM_COMPENSACAO=1.0),
+        linha('2026-11', 'B', VALOR_PAGO_COM_COMPENSACAO=1000.0, QTD_FATURAS_PAGAS_COM_COMPENSACAO=9.0,
+              VALOR_PAGO_SEM_COMPENSACAO=100.0, QTD_FATURAS_PAGAS_SEM_COMPENSACAO=9.0),
+    )
+    t = ind.agregar(df)
+    assert t['VALOR_TICKET_MEDIO_COM_COMPENSACAO'] == 101.0     # 1010 / 10; média de 10 e 111,11 daria 60,56
+    assert t['VALOR_TICKET_MEDIO_SEM_COMPENSACAO'] == 60.0      # 600 / 10; média de 500 e 11,11 daria 255,56
+    # uma linha só reproduz a conta da própria linha
+    assert ind.agregar(df.iloc[:1])['VALOR_TICKET_MEDIO_COM_COMPENSACAO'] == 10.0
+
+
+def test_consumo_medio_usa_a_base_so_das_faturas_com_consumo():
+    # 10 faturas sem compensação, mas só 4 com consumo: o kWh por fatura divide por 4, não por 10
+    df = base(linha('2026-11', 'A', QTD_FATURAS_PAGAS_SEM_COMPENSACAO=10.0,
+                    KWH_CONSUMO_PAGAS_SEM_COMPENSACAO=2000.0, QTD_FATURAS_PAGAS_SEM_COMPENSACAO_COM_CONSUMO=4.0))
+    assert ind.agregar(df)['KWH_CONSUMO_MEDIO_SEM_COMPENSACAO'] == 500.0
+
+
+def test_pct_da_energia_faturada_e_kwh_das_pagas_sobre_o_faturado_total():
+    df = base(
+        linha('2026-11', 'A', KWH_ENERGIA_FATURADA=1000.0, KWH_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO=750.0,
+              KWH_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO=150.0),
+        linha('2026-11', 'B', KWH_ENERGIA_FATURADA=1000.0, KWH_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO=250.0,
+              KWH_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO=50.0),
+    )
+    t = ind.agregar(df)
+    assert t['PCT_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO'] == 50.0    # 1000 / 2000
+    assert t['PCT_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO'] == 10.0    # 200 / 2000
+    assert t['KWH_ENERGIA_FATURADA'] == 2000.0
+
+
+def test_derivada_sem_denominador_ou_sem_dado_e_nula_nao_zero():
+    df = base(linha('2026-11', 'A', VALOR_PAGO_COM_COMPENSACAO=None, QTD_FATURAS_PAGAS_COM_COMPENSACAO=0.0,
+                    KWH_ENERGIA_FATURADA=0.0, KWH_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO=0.0))
+    t = ind.agregar(df)
+    assert t['VALOR_TICKET_MEDIO_COM_COMPENSACAO'] is None             # lado vazio: valor nulo
+    assert t['PCT_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO'] is None     # 0 ÷ 0
+    assert t['KWH_CONSUMO_MEDIO_COM_COMPENSACAO'] is None              # nenhuma fatura com consumo
+
+
+def test_derivada_ignora_linha_sem_os_dois_lados():
+    df = base(
+        linha('2026-11', 'A', VALOR_PAGO_COM_COMPENSACAO=300.0, QTD_FATURAS_PAGAS_COM_COMPENSACAO=3.0),
+        linha('2026-11', 'B', QTD_FATURAS_PAGAS_COM_COMPENSACAO=7.0),          # sem valor: fora da razão
+    )
+    assert ind.agregar(df)['VALOR_TICKET_MEDIO_COM_COMPENSACAO'] == 100.0     # 300 / 3, não 300 / 10
+
+
+# --- tipo de pessoa (PF/PJ) -----------------------------------------------------------------------------
+def _base_tipos():
+    return base(
+        linha('2026-11', 'A', TIPO_PESSOA='PF', VALOR_PAGO=100.0, VALOR_PAGO_NO_PRAZO=100.0, QTD_UCS_ATIVAS=10.0),
+        linha('2026-11', 'A', TIPO_PESSOA='PJ', VALOR_PAGO=900.0, VALOR_PAGO_NO_PRAZO=450.0, QTD_UCS_ATIVAS=5.0),
+        linha('2026-11', 'A', TIPO_PESSOA='NAO IDENTIFICADO', VALOR_PAGO=10.0, VALOR_PAGO_NO_PRAZO=10.0, QTD_UCS_ATIVAS=1.0),
+        linha('2026-11', 'B', TIPO_PESSOA='PF', VALOR_PAGO=50.0, VALOR_PAGO_NO_PRAZO=50.0, QTD_UCS_ATIVAS=2.0),
+        linha('2026-10', 'A', TIPO_PESSOA='PF', VALOR_PAGO=40.0, VALOR_PAGO_NO_PRAZO=40.0, QTD_UCS_ATIVAS=9.0),
+    )
+
+
+def test_sem_filtro_de_tipo_soma_os_tipos_inclusive_nao_identificado():
+    p = ind.painel(_base_tipos(), '2026-11', None, HOJE)
+    assert p['valores']['VALOR_PAGO'] == 1060.0 and p['valores']['QTD_UCS_ATIVAS'] == 18.0
+    assert p['valores']['PCT_PAGO_NO_PRAZO'] == 57.55          # 610 / 1060, não a média dos % das linhas
+    assert p['tipo'] is None
+    for vazio in ('', 'todos', None):
+        assert ind.painel(_base_tipos(), '2026-11', None, HOJE, tipo=vazio)['valores']['VALOR_PAGO'] == 1060.0
+
+
+def test_filtro_de_tipo_recorta_e_pf_mais_pj_nao_inclui_nao_identificado():
+    df = _base_tipos()
+    pf = ind.painel(df, '2026-11', None, HOJE, tipo='PF')['valores']
+    pj = ind.painel(df, '2026-11', None, HOJE, tipo='pj')['valores']       # caixa não importa
+    assert (pf['VALOR_PAGO'], pj['VALOR_PAGO']) == (150.0, 900.0)
+    assert pj['PCT_PAGO_NO_PRAZO'] == 50.0
+    assert pf['VALOR_PAGO'] + pj['VALOR_PAGO'] == 1050.0                    # os R$ 10 sem tipo só estão em Todos
+
+
+def test_filtro_de_tipo_combina_com_distribuidora_e_vale_na_variacao_e_na_serie():
+    df = _base_tipos()
+    p = ind.painel(df, '2026-11', ['A'], HOJE, n_serie=2, tipo='PF')
+    assert p['valores']['VALOR_PAGO'] == 100.0
+    assert p['variacao']['VALOR_PAGO'] == {'abs': 60.0, 'rel': 150.0}      # contra out/2026 PF (40)
+    assert p['series']['VALOR_PAGO'] == [40.0, 100.0]
+    sem = ind.painel(df, '2026-11', ['B'], HOJE, tipo='PJ')                # B só tem PF
+    assert sem['linhas_no_mes'] == 0 and sem['distribuidoras_sem_linha'] == ['B']
+
+
+def test_por_distribuidora_mes_a_mes_e_evolucao_respeitam_o_tipo():
+    df = _base_tipos()
+    d = ind.por_distribuidora(df, '2026-11', HOJE, tipo='PF')
+    assert [(l['DISTRIBUIDORA'], l['VALOR_PAGO']) for l in d['linhas']] == [('A', 100.0), ('B', 50.0)]
+    assert d['total']['VALOR_PAGO'] == 150.0 and d['tipo'] == 'PF'
+    mm = ind.mes_a_mes(df, None, '2026-11', 12, HOJE, tipo='PF')
+    assert [l['VALOR_PAGO'] for l in mm['linhas']] == [40.0, 150.0]
+    e = ind.evolucao(df, 'PCT_PAGO_NO_PRAZO', ['A'], '2026-11', 12, HOJE, tipo='PJ')
+    assert e['valores'] == [None, 50.0] and e['referencia'] == [None, 50.0]   # a referência é do mesmo tipo
+
+
+def test_tipo_invalido_e_erro_e_view_sem_a_coluna_cai_em_nao_identificado():
+    with pytest.raises(ValueError):
+        ind.painel(_base_tipos(), '2026-11', None, HOJE, tipo='XX')
+    sem = {k: v for k, v in linha('2026-11', 'A', VALOR_PAGO=1.0).items() if k != 'TIPO_PESSOA'}
+    df = ind.preparar(pd.DataFrame([sem]))
+    assert df['TIPO_PESSOA'].tolist() == ['NAO IDENTIFICADO']
+    assert ind.painel(df, '2026-11', None, HOJE)['valores']['VALOR_PAGO'] == 1.0          # Todos: entra
+    assert ind.painel(df, '2026-11', None, HOJE, tipo='PF')['valores']['VALOR_PAGO'] is None   # PF: não
 
 
 # --- meses ---------------------------------------------------------------------------------------
@@ -245,16 +349,40 @@ def _colunas_da_sql():
 
 
 def test_catalogo_cobre_a_sql():
-    """Coluna nova na SQL sem rótulo, ou rótulo de coluna que a SQL não traz: os dois quebram aqui,
-    em vez de virar card vazio ou coluna esquecida."""
-    da_sql = set(_colunas_da_sql()) - set(ind.CHAVES)
-    assert da_sql == set(ind.COLUNAS)
+    """Coluna nova na SQL sem rótulo (nem papel de apoio), ou rótulo de coluna que a SQL não traz: os
+    dois quebram aqui, em vez de virar card vazio ou coluna esquecida. As DERIVADAS ficam de fora da
+    SQL de propósito (o app as calcula); o tipo de pessoa é filtro, não indicador."""
+    da_sql = set(_colunas_da_sql()) - set(ind.CHAVES) - {'TIPO_PESSOA'}
+    assert 'TIPO_PESSOA' in _colunas_da_sql()
+    assert da_sql == (set(ind.COLUNAS) - set(ind.DERIVADAS)) | set(ind.APOIO)
+    assert set(ind.LIDAS) == da_sql
 
 
-def test_toda_coluna_aparece_em_algum_card():
-    nos_cards = {c['col'] for c in ind.CARDS} | {c['sub'] for c in ind.CARDS if c['sub']}
+def test_razoes_so_usam_colunas_conhecidas_e_derivada_nao_esta_na_sql():
+    lidas = set(ind.LIDAS)
+    for col, (num, den, fator) in ind.RAZOES.items():
+        assert col in ind.COLUNAS and num in lidas and den in lidas and fator in (1, 100)
+    assert not set(ind.DERIVADAS) & set(_colunas_da_sql())
+    assert not set(ind.APOIO) & set(ind.COLUNAS)
+
+
+def test_toda_coluna_aparece_em_algum_card_e_apoio_em_nenhum():
+    nos_cards = ({c['col'] for c in ind.CARDS} | {c['sub'] for c in ind.CARDS if c['sub']}
+                 | {e['col'] for c in ind.CARDS for e in c['extras']})
     assert nos_cards == set(ind.COLUNAS)
+    assert not nos_cards & set(ind.APOIO)
     assert {c['grupo'] for c in ind.CARDS} <= {g['id'] for g in ind.GRUPOS}
+
+
+def test_card_de_compensacao_traz_ticket_consumo_e_pct_da_energia_faturada():
+    por_col = {c['col']: c for c in ind.CARDS}
+    for lado in ('COM', 'SEM'):
+        extras = [e['col'] for e in por_col[f'QTD_FATURAS_PAGAS_{lado}_COMPENSACAO']['extras']]
+        assert extras == [f'VALOR_TICKET_MEDIO_{lado}_COMPENSACAO', f'KWH_CONSUMO_MEDIO_{lado}_COMPENSACAO',
+                          f'PCT_ENERGIA_FATURADA_PAGAS_{lado}_COMPENSACAO']
+    # energia faturada ao lado da injetada, no grupo Base
+    grupo_base = [c['col'] for c in ind.CARDS if c['grupo'] == 'base']
+    assert grupo_base.index('KWH_ENERGIA_FATURADA') == grupo_base.index('KWH_ENERGIA_INJETADA') + 1
 
 
 def test_fonte_e_lida_do_proprio_sql():

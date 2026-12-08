@@ -65,24 +65,25 @@ class Api:
         return _resposta('carregar', _f)
 
     # --- telas (todas fatiam o cache; nenhuma vai ao Snowflake) ---
-    def painel(self, mes, distribuidoras=None):
-        return _resposta('painel', lambda: indicadores.painel(self._base(), mes, distribuidoras))
+    # `tipo` = filtro de pessoa: '' (todos), 'PF' ou 'PJ'. Vale em todas as telas.
+    def painel(self, mes, distribuidoras=None, tipo=None):
+        return _resposta('painel', lambda: indicadores.painel(self._base(), mes, distribuidoras, tipo=tipo))
 
-    def por_distribuidora(self, mes):
-        return _resposta('por_distribuidora', lambda: indicadores.por_distribuidora(self._base(), mes))
+    def por_distribuidora(self, mes, tipo=None):
+        return _resposta('por_distribuidora', lambda: indicadores.por_distribuidora(self._base(), mes, tipo=tipo))
 
-    def evolucao(self, coluna, distribuidoras=None, ate_mes=None, n_meses=12):
+    def evolucao(self, coluna, distribuidoras=None, ate_mes=None, n_meses=12, tipo=None):
         return _resposta('evolucao', lambda: indicadores.evolucao(
-            self._base(), coluna, distribuidoras, ate_mes, n_meses))
+            self._base(), coluna, distribuidoras, ate_mes, n_meses, tipo=tipo))
 
-    def mes_a_mes(self, distribuidoras=None, ate_mes=None, n_meses=12):
+    def mes_a_mes(self, distribuidoras=None, ate_mes=None, n_meses=12, tipo=None):
         return _resposta('mes_a_mes', lambda: indicadores.mes_a_mes(
-            self._base(), distribuidoras, ate_mes, n_meses))
+            self._base(), distribuidoras, ate_mes, n_meses, tipo=tipo))
 
-    def resumo_texto(self, mes, distribuidoras=None):
+    def resumo_texto(self, mes, distribuidoras=None, tipo=None):
         """Texto do "Copiar resumo" (Visão geral) para colar no Teams. Só lê o cache."""
         return _resposta('resumo_texto', lambda: resumo.texto_resumo(
-            self._base(), mes, distribuidoras, base_em=self._carregado_em))
+            self._base(), mes, distribuidoras, base_em=self._carregado_em, tipo=tipo))
 
     # --- preferências (não dependem da base: respondem mesmo sem Snowflake) ---
     def preferencias(self):

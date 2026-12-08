@@ -11,6 +11,7 @@ const state = {
   distribuidoras: [],
   mes: null,              // filtro global: mês de referência
   dists: [],              // filtro global: distribuidoras escolhidas; [] = todas
+  tipo: '',               // filtro global: tipo de pessoa; '' = todos, 'PF' ou 'PJ'
   distRascunho: null,     // Set enquanto a lista de distribuidoras está aberta (vale ao Aplicar)
   view: 'geral',
   carregadoEm: null,
@@ -34,13 +35,14 @@ const state = {
 
 const JANELAS = [{ n: 12, rotulo: '12 meses' }, { n: 24, rotulo: '24 meses' }, { n: 0, rotulo: 'Tudo' }];
 const MODOS_DET = [{ id: 'distribuidora', rotulo: 'Por distribuidora' }, { id: 'mes', rotulo: 'Mês a mês' }];
+const TIPOS = [{ id: '', rotulo: 'Todos' }, { id: 'PF', rotulo: 'PF' }, { id: 'PJ', rotulo: 'PJ' }];
 
 // Colunas da tela Por distribuidora (o Excel leva todas).
 const COLS_DIST = [
   'QTD_UCS_ATIVAS', 'PCT_FATURADO', 'VALOR_FATURADO', 'VALOR_PAGO', 'PCT_PAGO_NO_PRAZO',
   'VALOR_PENDENTE_DE_PAGAMENTO', 'VALOR_MULTA_POR_ATRASO', 'QTD_FATURAS_NAO_CAPTURADAS',
   'QTD_FATURAS_CADASTRO_DIVERGENTE', 'VALOR_FATURAS_SERENA_RECEBIDO',
-  'VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO', 'KWH_ENERGIA_INJETADA',
+  'VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO', 'KWH_ENERGIA_INJETADA', 'KWH_ENERGIA_FATURADA',
 ];
 
 const MESES_NOMES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto',
@@ -90,7 +92,8 @@ const NFc = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const COL = c => state.catalogo.colunas[c];
 // Ordem do catálogo = ordem da Visão geral: grupo a grupo, cada card com a principal e logo
 // depois a secundária. Seletor da Evolução, lista do Detalhe e colunas exportadas seguem ela.
-const colunasDoGrupo = g => state.catalogo.cards.filter(c => c.grupo === g).flatMap(c => [c.col, c.sub]).filter(Boolean);
+const colunasDoGrupo = g => state.catalogo.cards.filter(c => c.grupo === g)
+  .flatMap(c => [c.col, c.sub, ...c.extras.map(e => e.col)]).filter(Boolean);
 const ordemCatalogo = () => state.catalogo.grupos.flatMap(g => colunasDoGrupo(g.id));
 const principais = () => state.catalogo.cards.map(c => c.col).filter(c => !COL(c).reservada);
 const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -129,12 +132,14 @@ const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 // contagem. O Excel (aba Info) leva sempre a lista completa (recorteCompleto).
 function recorteTxt() {
   const d = state.dists;
-  if (!d.length) return 'Todas as distribuidoras';
+  const tipo = state.tipo ? ` · ${state.tipo}` : '';
+  if (!d.length) return 'Todas as distribuidoras' + tipo;
   const junto = d.join(', ');
-  return d.length <= 3 && junto.length <= 40 ? junto : `${d.length} distribuidoras`;
+  return (d.length <= 3 && junto.length <= 40 ? junto : `${d.length} distribuidoras`) + tipo;
 }
 const recorteCompleto = () => (state.dists.length ? state.dists.join(', ') : 'Todas as distribuidoras');
 const distArgs = () => [...state.dists];
+const tipoTxt = () => ({ PF: 'PF (pessoa física, CPF)', PJ: 'PJ (pessoa jurídica, CNPJ)' }[state.tipo] || 'Todos (PF, PJ e UCs sem cadastro no CRM)');
 function dataHora(iso) {
   const d = new Date(iso);
   return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -206,7 +211,13 @@ function montarFiltros() {
     return `<option value="${m.mes}"${m.mes === state.mes ? ' selected' : ''}>${esc(m.rotulo + tag)}</option>`;
   }).join('');
   definirDists(state.dists);
+  montarTipo();
   atualizarTagMes();
+}
+
+function montarTipo() {
+  $('chips-tipo').innerHTML = TIPOS.map(t =>
+    `<button class="chip${t.id === state.tipo ? ' active' : ''}" data-tipo="${t.id}" aria-pressed="${t.id === state.tipo}">${esc(t.rotulo)}</button>`).join('');
 }
 
 function atualizarTagMes() {
@@ -293,10 +304,11 @@ function atualizarAviso() {
   const p = state.painel, sem = (p && p.distribuidoras_sem_linha) || [];
   if (state.view === 'geral' && sem.length) {
     const mes = esc(mesExtenso(state.mes));
+    const emTipo = state.tipo ? ` para ${esc(state.tipo)}` : '';
     msgs.push(p.linhas_no_mes === 0
-      ? (sem.length === 1 ? `<strong>${esc(sem[0])}</strong> não tem linha na view em ${mes}.`
-                          : `Nenhuma das distribuidoras escolhidas tem linha na view em ${mes}.`)
-      : `Sem linha na view em ${mes}, então fora do total: <strong>${sem.map(esc).join(', ')}</strong>.`);
+      ? (sem.length === 1 ? `<strong>${esc(sem[0])}</strong> não tem linha na view em ${mes}${emTipo}.`
+                          : `Nenhuma das distribuidoras escolhidas tem linha na view em ${mes}${emTipo}.`)
+      : `Sem linha na view em ${mes}${emTipo}, então fora do total: <strong>${sem.map(esc).join(', ')}</strong>.`);
   }
   $('aviso').innerHTML = msgs.join('<br>');
   $('aviso').classList.toggle('hidden', !msgs.length);
@@ -316,7 +328,7 @@ async function renderView() {
 
 // ---------------------------------------------------------------- Visão geral
 async function carregarGeral() {
-  const p = await chamar(() => api().painel(state.mes, distArgs()));
+  const p = await chamar(() => api().painel(state.mes, distArgs(), state.tipo));
   if (!p) return;
   state.painel = p;
   $('geral-titulo').textContent = `${capital(mesExtenso(p.mes))} · ${recorteTxt()}`;
@@ -344,13 +356,21 @@ function tileHTML(card, p) {
       <div class="tile-valor vazio">—</div><div class="tile-sub">${esc(meta.ajuda)}</div></div>`;
   }
 
-  let sub = '';
+  let sub = '', extras = '';
   if (v == null) {
     sub = 'Sem dado na fonte para este mês e recorte.';
   } else if (card.sub) {
     const sm = COL(card.sub), sv = p.valores[card.sub];
     sub = `<span title="${esc(sm.rotulo)}: ${esc(fmt(sv, sm.unidade))}">` +
           `${esc(fmt(sv, sm.unidade, true))} ${esc(card.sub_rotulo || sm.rotulo)}</span>`;
+  }
+  // linhas extras (compensação): valor em destaque + texto; sem dado na fonte aparece como traço
+  if (v != null && card.extras.length) {
+    extras = `<div class="tile-extras">` + card.extras.map(e => {
+      const em = COL(e.col), ev = p.valores[e.col];
+      return `<div class="tile-extra" title="${esc(em.rotulo)}: ${esc(fmt(ev, em.unidade))}. ${esc(em.ajuda)}">` +
+             `<strong>${esc(fmt(ev, em.unidade, true))}</strong> ${esc(e.rotulo)}</div>`;
+    }).join('') + `</div>`;
   }
   const medidor = card.medidor && v != null
     ? `<div class="medidor" role="meter" aria-label="${esc(meta.rotulo)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}">` +
@@ -362,6 +382,7 @@ function tileHTML(card, p) {
       <div class="tile-valor${v == null ? ' vazio' : ''}" title="${esc(fmt(v, meta.unidade))}">${esc(fmt(v, meta.unidade, true))}</div>
       ${medidor}
       <div class="tile-sub">${sub}</div>
+      ${extras}
       <div class="tile-rodape">${deltaHTML(card.col, p)}${sparkSVG(p.series[card.col], p.serie_rotulos, meta.unidade)}</div>
     </div>`;
 }
@@ -419,10 +440,10 @@ function sparkSVG(valores, rotulos, unidade) {
 
 // ---------------------------------------------------------------- Por distribuidora
 async function carregarDist() {
-  const d = await chamar(() => api().por_distribuidora(state.mes));
+  const d = await chamar(() => api().por_distribuidora(state.mes, state.tipo));
   if (!d) return;
   state.porDist = d;
-  $('dist-titulo').textContent = `Por distribuidora · ${capital(mesExtenso(d.mes))}`;
+  $('dist-titulo').textContent = `Por distribuidora · ${capital(mesExtenso(d.mes))}${state.tipo ? ` · ${state.tipo}` : ''}`;
   renderTabelaDist();
 }
 
@@ -486,7 +507,7 @@ function montarSelectIndicador() {
 }
 
 async function carregarEvol() {
-  const e = await chamar(() => api().evolucao(state.evolCol, distArgs(), state.mes, state.evolJanela));
+  const e = await chamar(() => api().evolucao(state.evolCol, distArgs(), state.mes, state.evolJanela, state.tipo));
   if (!e) return;
   state.evol = e;
   renderEvol();
@@ -494,7 +515,7 @@ async function carregarEvol() {
 
 function seriesEvol(e) {
   const s = [{ nome: recorteTxt(), valores: e.valores, cor: 'var(--serie-destaque)', principal: true }];
-  if (e.referencia) s.push({ nome: 'Todas as distribuidoras', valores: e.referencia, cor: 'var(--serie-referencia)' });
+  if (e.referencia) s.push({ nome: 'Todas as distribuidoras' + (state.tipo ? ` · ${state.tipo}` : ''), valores: e.referencia, cor: 'var(--serie-referencia)' });
   return s;
 }
 
@@ -769,8 +790,8 @@ async function carregarDetalhe() {
   montarControlesDet();
   const modo = state.detModo, pedido = ++state.detPedido;
   const d = modo === 'distribuidora'
-    ? await chamar(() => api().por_distribuidora(state.mes))
-    : await chamar(() => api().mes_a_mes(distArgs(), state.mes, state.detJanela));
+    ? await chamar(() => api().por_distribuidora(state.mes, state.tipo))
+    : await chamar(() => api().mes_a_mes(distArgs(), state.mes, state.detJanela, state.tipo));
   if (!d || pedido !== state.detPedido) return;
   state.detDados = { modo, ...d };
   renderDetalhe();
@@ -782,7 +803,7 @@ function renderDetalhe() {
   const porDist = d.modo === 'distribuidora';
   const chave = porDist ? 'DISTRIBUIDORA' : 'MES';
   const cols = colunasDet();
-  $('det-titulo').textContent = `Detalhe · ${porDist ? capital(mesExtenso(d.mes)) : recorteTxt()}`;
+  $('det-titulo').textContent = `Detalhe · ${porDist ? capital(mesExtenso(d.mes)) + (state.tipo ? ` · ${state.tipo}` : '') : recorteTxt()}`;
   $('det-sub').textContent = porDist
     ? `Uma linha por distribuidora em ${d.rotulo}, mais o Total com as regras da Visão geral (soma quantidades, ` +
       `R$ e kWh; recalcula os percentuais). Clique no cabeçalho para ordenar.`
@@ -821,8 +842,9 @@ function infoExport(extra = []) {
     ['Base consultada no Snowflake em', dataHora(state.carregadoEm)],
     ['Fonte', state.fonte],
     ['Mês de referência', `${mesExtenso(state.mes)} (${mesInfo(state.mes).situacao})`],
+    ['Tipo de pessoa', tipoTxt()],
     ...extra,
-    ['Regra dos totais', 'Quantidade, R$ e kWh somam; percentuais são recalculados a partir dos R$ e das UCs (não é média dos %).'],
+    ['Regra dos totais', 'Quantidade, R$ e kWh somam; percentuais e médias por fatura são recalculados a partir das somas (Σ ÷ Σ), não são média de % nem de médias.'],
     ['Nulo × zero', 'Vazio = a fonte não tem dado para o mês e a distribuidora; 0 = tem dado e nada caiu na condição.'],
   ];
 }
@@ -839,7 +861,7 @@ async function exportarDist() {
     return o;
   };
   const linhas = [...d.linhas.map(l => linha(l.DISTRIBUIDORA, l)), linha('TOTAL', d.total)];
-  await exportar(linhas, `monitor_faturas_${d.mes}_por_distribuidora.xlsx`,
+  await exportar(linhas, `monitor_faturas_${d.mes}_por_distribuidora${sufTipo()}.xlsx`,
     infoExport([['Linhas', `${d.linhas.length} distribuidoras + total`]]));
 }
 
@@ -895,7 +917,7 @@ async function exportarDetalhe() {
     : linha({ 'Mês de referência': l.ROTULO, 'Situação do mês': l.SITUACAO, Distribuidora: recorteCompleto() }, l)));
   if (porDist) linhas.push(linha({ 'Mês de referência': d.rotulo, Distribuidora: 'TOTAL' }, d.total));
   const nome = porDist
-    ? `monitor_faturas_detalhe_${d.mes}_por_distribuidora.xlsx`
+    ? `monitor_faturas_detalhe_${d.mes}_por_distribuidora${sufTipo()}.xlsx`
     : `monitor_faturas_detalhe_mes_a_mes_${arquivoSeguro(recorteTxt())}_ate_${state.mes}.xlsx`;
   await exportar(linhas, nome, infoExport([
     ['Linhas', porDist ? `Por distribuidora: ${d.linhas.length} distribuidoras + total`
@@ -905,13 +927,14 @@ async function exportarDetalhe() {
   ]));
 }
 
+const sufTipo = () => (state.tipo ? '_' + state.tipo.toLowerCase() : '');
 const arquivoSeguro = s => normalizar(s).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
 // ---------------------------------------------------------------- copiar resumo (Teams)
 // O texto é montado no backend (resumo.py) com as mesmas funções dos cards: texto e card não
 // podem discordar. Mesmo mês e mesmo recorte de distribuidoras da tela.
 async function copiarResumo() {
-  const texto = await chamar(() => api().resumo_texto(state.mes, distArgs()));
+  const texto = await chamar(() => api().resumo_texto(state.mes, distArgs(), state.tipo));
   if (!texto) return;
   const ok = await copiarTexto(texto);
   toast(ok ? 'Resumo copiado: é só colar no Teams.' : 'Não deu para copiar o resumo.', ok ? '' : 'erro');
@@ -956,6 +979,14 @@ function ligarEventos() {
   document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => irPara(b.dataset.view));
   $('btn-refresh').onclick = () => carregarBase(true);
   $('sel-mes').onchange = ev => { state.mes = ev.target.value; renderView(); };
+  // tipo de pessoa: vale em todas as telas e recalcula na hora (recorte em memória)
+  $('chips-tipo').onclick = ev => {
+    const b = ev.target.closest('.chip');
+    if (!b || b.dataset.tipo === state.tipo) return;
+    state.tipo = b.dataset.tipo;
+    montarTipo();
+    renderView();
+  };
   // filtro de distribuidoras (seleção múltipla)
   $('btn-dist').onclick = () => (state.distRascunho ? fecharDist(true) : abrirDist());
   $('dist-busca').oninput = montarListaDist;

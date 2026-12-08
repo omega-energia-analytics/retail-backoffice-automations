@@ -261,3 +261,5 @@ dbt-core-apps/
 
 # Configuracao local do editor (perfil de terminal que ativa a venv do dbt).
 .vscode/settings.json
+
+PLANNER_DASHBOARD.md

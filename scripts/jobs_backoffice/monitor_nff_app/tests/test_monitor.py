@@ -1155,6 +1155,109 @@ def test_montar_mes_sobre_a_view_tipada():
     assert r['Vencimento'] == '20/06/2026' and r['Situação Prazo'] == 'Vencida'
 
 
+# ---------------------------------------------------------------------------
+# Geração da usina no mês (09/12/2026, pedido da Neiva): 9 colunas da usinas_geracao que a
+# view traz na nota que a usinas_geracao escolheu para o par usina/mês. São da USINA, não da
+# nota: nota do suplemento sai vazia, e o crédito só vale se o saldo for consistente.
+# ---------------------------------------------------------------------------
+
+_GERACAO_A01 = {   # A-01: nota da âncora, mês de geração maio/2026
+    'MES_GERACAO': date(2026, 5, 1),
+    'INJETADO_FATURA_KWH_FATURA': 428619.0, 'CONSUMO_USINA_KWH_FATURA': 2744.0,
+    'SALDO_ACUMULADO_KWH_FATURA': 227388.718,
+    'INJETADO_FATURA_KWH_MANUAL': None, 'CONSUMO_USINA_KWH_MANUAL': None,
+    'SALDO_ACUMULADO_KWH_MANUAL': None,
+    'CREDITO_DISPONIVEL_KWH': 425875.0, 'SALDO_INCONSISTENTE': False,
+}
+_SEM_GERACAO = {c: None for c in monitor.COLS_GERACAO_VIEW}   # suplemento: nulo por construção
+
+
+def _leitura_geracao(a01=None, b01=None):
+    """A leitura crua da view com as 9 colunas novas. A-01 é âncora; B-01 é do suplemento e
+    chega no mesmo mês, para a mesma tela mostrar as duas."""
+    df = _leitura_crua()
+    df.loc[1, ['DATA_REFERENCIA', 'DATA_CHEGADA']] = [date(2026, 6, 10), date(2026, 6, 10)]
+    for c in monitor.COLS_GERACAO_VIEW:
+        df[c] = pd.Series([(a01 or _GERACAO_A01)[c], (b01 or _SEM_GERACAO)[c]], dtype=object)
+    return df
+
+
+_PROJETOS_AB = [('Usina A', 'A-01', 'CPFL', 10, 'FW'), ('Usina B', 'B-01', 'CPFL', 10, 'FW'),
+                ('Usina C', 'C-01', 'CPFL', 10, 'FW')]   # C-01 não tem fatura no mês
+
+
+def test_preparar_view_tipa_a_geracao():
+    df = monitor._preparar_view(_leitura_geracao())
+    assert pd.api.types.is_datetime64_any_dtype(df['MES_GERACAO'])
+    assert df.loc[0, 'MES_GERACAO'] == Timestamp('2026-05-01') and pd.isna(df.loc[1, 'MES_GERACAO'])
+    for c in monitor.COLS_KWH_VIEW:
+        assert df[c].dtype == 'float64', c        # o conector devolve FLOAT; o suplemento, None
+    assert df.loc[0, 'CREDITO_DISPONIVEL_KWH'] == 425875.0
+    assert pd.isna(df.loc[1, 'CREDITO_DISPONIVEL_KWH'])
+
+
+def test_montar_mes_leva_a_geracao_da_nota_exibida():
+    df = monitor._preparar_view(_leitura_geracao())
+    r = _por_acronimo(monitor.montar_mes(df, _df_projetos(_PROJETOS_AB), 2026, 6, hoje=HOJE_JUL))['A-01']
+    assert r['Mês Geração'] == '05/2026'          # o mês dos kWh, não o da chegada (junho)
+    assert r['Injetado Fatura (kWh)'] == 428619.0
+    assert r['Consumo Usina Fatura (kWh)'] == 2744.0
+    assert r['Saldo Acumulado Fatura (kWh)'] == 227388.718
+    assert r['Crédito Disponível (kWh)'] == 425875.0
+    assert r['Saldo Inconsistente'] is False      # False é informação (saldo coerente), não vazio
+    # sem linha manual: vazio, e NÃO zero (zero seria dizer que a planilha informou 0 kWh)
+    assert r['Injetado Manual (kWh)'] is None and r['Saldo Acumulado Manual (kWh)'] is None
+
+
+def test_montar_mes_nota_do_suplemento_e_projeto_sem_fatura_saem_sem_geracao():
+    df = monitor._preparar_view(_leitura_geracao())
+    por = _por_acronimo(monitor.montar_mes(df, _df_projetos(_PROJETOS_AB), 2026, 6, hoje=HOJE_JUL))
+    assert por['B-01']['NFF'] == '222' and por['B-01']['Fatura ID'] == '7'   # a nota aparece...
+    for linha in (por['B-01'], por['C-01']):                                 # ...sem a geração
+        assert linha['Mês Geração'] is None
+        assert linha['Saldo Inconsistente'] is None
+        for saida in monitor.SAIDA_KWH.values():
+            assert linha[saida] is None, saida
+
+
+def test_montar_mes_saldo_inconsistente_e_manual_passam_como_estao():
+    manual = {**_GERACAO_A01, 'INJETADO_FATURA_KWH_FATURA': None, 'INJETADO_FATURA_KWH_MANUAL': 641648.0,
+              'CONSUMO_USINA_KWH_MANUAL': 2142.0, 'SALDO_ACUMULADO_KWH_MANUAL': 179960.72,
+              'SALDO_INCONSISTENTE': True}
+    df = monitor._preparar_view(_leitura_geracao(a01=manual))
+    r = _por_acronimo(monitor.montar_mes(df, _df_projetos(_PROJETOS_AB), 2026, 6, hoje=HOJE_JUL))['A-01']
+    assert r['Saldo Inconsistente'] is True       # a UI marca o crédito com aviso, não o esconde
+    assert r['Crédito Disponível (kWh)'] == 425875.0
+    assert r['Injetado Fatura (kWh)'] is None and r['Injetado Manual (kWh)'] == 641648.0
+    assert r['Consumo Usina Manual (kWh)'] == 2142.0 and r['Saldo Acumulado Manual (kWh)'] == 179960.72
+
+
+def test_montar_mes_geracao_zero_aparece_como_zero():
+    """Zero kWh é valor (usina parada no mês), não ausência: a UI mostra '0' e não '—'."""
+    zero = {**_GERACAO_A01, 'INJETADO_FATURA_KWH_FATURA': 0.0, 'CREDITO_DISPONIVEL_KWH': 0.0}
+    df = monitor._preparar_view(_leitura_geracao(a01=zero))
+    r = _por_acronimo(monitor.montar_mes(df, _df_projetos(_PROJETOS_AB), 2026, 6, hoje=HOJE_JUL))['A-01']
+    assert r['Injetado Fatura (kWh)'] == 0.0 and r['Crédito Disponível (kWh)'] == 0.0
+
+
+def test_montar_mes_geracao_sai_em_json_valido():
+    """O pywebview serializa a saída em JSON: NaN/NaT/numpy.bool_ não podem escapar (NaN não é JSON
+    válido, e o JS quebraria no parse)."""
+    import json
+    df = monitor._preparar_view(_leitura_geracao())
+    records = monitor.montar_mes(df, _df_projetos(_PROJETOS_AB), 2026, 6, hoje=HOJE_JUL)
+    json.dumps(records, allow_nan=False)
+
+
+def test_montar_mes_sem_as_colunas_de_geracao_nao_quebra():
+    """Base sem as 9 colunas (view antiga em outro ambiente, ou fixture à mão): as chaves
+    existem na saída e vêm vazias, em vez de KeyError."""
+    df = monitor._preparar_view(_leitura_crua())
+    r = _por_acronimo(monitor.montar_mes(df, _df_projetos(_PROJETOS_AB[:1]), 2026, 6, hoje=HOJE_JUL))['A-01']
+    assert r['NFF'] == '111' and r['Mês Geração'] is None and r['Saldo Inconsistente'] is None
+    assert all(r[s] is None for s in monitor.SAIDA_KWH.values())
+
+
 class _CursorFalso:
     def __init__(self, df=None, erro=None):
         self.df, self.erro, self.chamadas, self.description = df, erro, [], None
@@ -1216,7 +1319,7 @@ def test_carregar_base_sem_acesso_a_view_avisa_a_role(monkeypatch):
 def test_sql_da_view_traz_todas_as_colunas_que_o_app_usa():
     """Coluna que o app (ou a aba KPIs do observability) lê tem que estar no SELECT explícito."""
     sql = monitor._get_query('monitor_nff', monitor._get_conf()['model_parameters']).upper()
-    usadas = set(monitor.COLS_DATA_VIEW) | set(monitor.COLS_DINHEIRO_VIEW) | {
+    usadas = set(monitor.COLS_DATA_VIEW) | set(monitor.COLS_DINHEIRO_VIEW) | set(monitor.COLS_GERACAO_VIEW) | {
         'ACRONIMO', 'NOTA_FISCAL', 'FONTE', 'UC', 'FATURA_ID', 'STATUS_NFF', 'STATUS_INSTALLMENT'}
     faltando = sorted(c for c in usadas if not re.search(rf'\b{c}\b', sql))
     assert faltando == []

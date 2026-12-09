@@ -337,9 +337,29 @@ def _dias_para_vencer(row, hoje_date):
 COLS_DATA_VIEW = [
     'DATA_DA_APRESENTACAO_DA_FATURA', 'DATA_APRES_FW', 'DATA_EMISSAO_FW', 'MES_REF_FW',
     'DATA_INVOICE', 'DATA_REFERENCIA', 'DATA_CHEGADA', 'VENCIMENTO_FW', 'DATA_NFF',
-    'DATA_DE_PAGAMENTO', 'PAGAMENTO', 'DATA_STATUS_INSTALLMENT',
+    'DATA_DE_PAGAMENTO', 'PAGAMENTO', 'DATA_STATUS_INSTALLMENT', 'MES_GERACAO',
 ]
 COLS_DINHEIRO_VIEW = ['TOTAL_DA_FATURA', 'FATURA_VALOR']
+
+# [09/12/2026] Geração da USINA no mês (usinas_geracao), pedido da Neiva. Não é da nota: vem na linha
+# da nota que a usinas_geracao escolheu para o par usina/mês, e fica vazia nas notas do suplemento
+# FW+Oracle. A view traz o FLOAT cru; SALDO_INCONSISTENTE é BOOLEAN (nulo = sem base para julgar).
+COLS_KWH_VIEW = [
+    'INJETADO_FATURA_KWH_FATURA', 'CONSUMO_USINA_KWH_FATURA', 'SALDO_ACUMULADO_KWH_FATURA',
+    'INJETADO_FATURA_KWH_MANUAL', 'CONSUMO_USINA_KWH_MANUAL', 'SALDO_ACUMULADO_KWH_MANUAL',
+    'CREDITO_DISPONIVEL_KWH',
+]
+COLS_GERACAO_VIEW = ['MES_GERACAO'] + COLS_KWH_VIEW + ['SALDO_INCONSISTENTE']
+# coluna da view -> nome na saída do montar_mes (a UI e o export leem por esses nomes)
+SAIDA_KWH = {
+    'INJETADO_FATURA_KWH_FATURA': 'Injetado Fatura (kWh)',
+    'CONSUMO_USINA_KWH_FATURA': 'Consumo Usina Fatura (kWh)',
+    'SALDO_ACUMULADO_KWH_FATURA': 'Saldo Acumulado Fatura (kWh)',
+    'INJETADO_FATURA_KWH_MANUAL': 'Injetado Manual (kWh)',
+    'CONSUMO_USINA_KWH_MANUAL': 'Consumo Usina Manual (kWh)',
+    'SALDO_ACUMULADO_KWH_MANUAL': 'Saldo Acumulado Manual (kWh)',
+    'CREDITO_DISPONIVEL_KWH': 'Crédito Disponível (kWh)',
+}
 
 # Teto da leitura da view. Ela recalcula a cada consulta (~10-15 s com o warehouse livre,
 # medido em 07/12/2026); o teto é folgado para fila, mas existe para a abertura do app não
@@ -356,6 +376,9 @@ def _preparar_view(df):
         if c in df.columns:
             df[c] = _to_naive(df[c])
     for c in COLS_DINHEIRO_VIEW:
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors='coerce').astype('float64')
+    for c in COLS_KWH_VIEW:
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors='coerce').astype('float64')
     # O merge com PROJETOS e o groupby do montar_mes são por ACRONIMO exato (o carregar_base
@@ -725,7 +748,7 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
     # ap_oracle_view ainda não expõe o status (degrau desligado em carregar_base) ou em
     # fixtures de teste montadas à mão — garantir a presença mantém o resto do fluxo igual.
     for c in ('STATUS_INSTALLMENT', 'DATA_STATUS_INSTALLMENT', 'FATURA_ID', 'TOTAL_DA_FATURA',
-              'FATURA_VALOR', 'STATUS_NFF', 'VENCIMENTO_FW'):
+              'FATURA_VALOR', 'STATUS_NFF', 'VENCIMENTO_FW', *COLS_GERACAO_VIEW):
         if c not in df_mes.columns:
             df_mes[c] = None
 
@@ -776,7 +799,7 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
         df_recent[['ACRONIMO','NOTA_FISCAL','DATA_REFERENCIA','DATA_CHEGADA','DATA_DE_PAGAMENTO',
                    'PAGAMENTO','UC','STATUS_INSTALLMENT','DATA_STATUS_INSTALLMENT',
                    'MES_REF_FW','_NFFS_MES','FATURA_ID','TOTAL_DA_FATURA','FATURA_VALOR',
-                   'STATUS_NFF', 'VENCIMENTO_FW']],
+                   'STATUS_NFF', 'VENCIMENTO_FW', *COLS_GERACAO_VIEW]],
         on='ACRONIMO',
         how='left'
     )
@@ -784,7 +807,7 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
     # devolve essas colunas como all-NaN float e o .dt.strftime abaixo quebraria.
     # Coagir pra datetime mantém tudo como NaT e é no-op quando já há dados.
     for c in ('DATA_REFERENCIA', 'DATA_CHEGADA', 'DATA_DE_PAGAMENTO', 'PAGAMENTO',
-              'DATA_STATUS_INSTALLMENT', 'MES_REF_FW'):
+              'DATA_STATUS_INSTALLMENT', 'MES_REF_FW', 'MES_GERACAO'):
         df[c] = pd.to_datetime(df[c], errors='coerce')
     # [fix] a data exibida (e usada pelo Status) é a de CHEGADA, não a âncora de mês.
     # Antes as duas eram a mesma coluna, então uma fatura posicionada pela competência
@@ -856,6 +879,16 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
     # [add 13/11/2026] Valor da cobrança, pra somar vencidas em R$: Total Fatura do FattureWeb e,
     # sem ele, o valor que o Oracle tem para a nota.
     df['Valor Fatura'] = total_fw.where(total_fw.notna(), df['Valor Oracle'])
+    # [add 09/12/2026] Geração da usina no mês (usinas_geracao), a pedido da Neiva. É da USINA no
+    # mês, não da nota: acompanha a nota exibida só quando ela é a que a usinas_geracao escolheu
+    # para o par usina/mês; nota do suplemento FW+Oracle sai vazia, e o mês de geração
+    # (MM/AAAA) diz de que mês são os kWh — quase nunca é o mês de chegada da aba. O crédito
+    # disponível não é confiável com 'Saldo Inconsistente' (a UI marca com aviso, não esconde).
+    df['Mês Geração'] = df['MES_GERACAO'].dt.strftime('%m/%Y').where(df['MES_GERACAO'].notna(), None)
+    for origem, saida in SAIDA_KWH.items():
+        df[saida] = pd.to_numeric(df[origem], errors='coerce')
+    df['Saldo Inconsistente'] = df['SALDO_INCONSISTENTE'].map(
+        lambda v: bool(v) if pd.notna(v) else None)
     # Colunas novas entram no FIM: consumidores existentes leem por nome, então a ordem antiga
     # segue intacta ('Fonte Pagamento' entrou pela mesma razão).
     cols = ['Projeto','ACRONIMO','Distribuidora','Dia','Forma Recebimento',
@@ -863,7 +896,8 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
              'NFF','UC','Pago','Data Pagamento','Fonte Pagamento',
              'Competência','Faturas no Mês','NFF Adicionais','Fatura ID','Total Fatura',
              'Valor Oracle','Divergência Valor','Fatura Zerada','NFF Cancelada',
-             'Vencimento','Prazo Pagamento','Situação Prazo','Dias Prazo','Vence Logo','Valor Fatura']
+             'Vencimento','Prazo Pagamento','Situação Prazo','Dias Prazo','Vence Logo','Valor Fatura',
+             'Mês Geração', *SAIDA_KWH.values(), 'Saldo Inconsistente']
     df_out = df[cols]
 
     # sanitiza NaN/NaT -> None pra JSON válido

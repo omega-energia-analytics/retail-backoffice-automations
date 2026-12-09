@@ -479,9 +479,40 @@ function faturaCols() {
           : `<span class="status status-neutro">—</span>`;
       }
     },
+    // Geração da USINA no mês (usinas_geracao), a pedido da Neiva. Não é da nota: vem na nota que a
+    // usinas_geracao escolheu para o par usina/mês e fica vazia em nota do suplemento. 'Mês Geração'
+    // diz de que mês são os kWh (quase nunca é o mês de chegada desta aba).
+    { key: 'Mês Geração', label: 'Mês Geração', sortValue: row => mesAnoISO(row['Mês Geração']),
+      render: v => v || '—' },
+    ...KWH_COLS.map(([key, label]) => ({ key, label, render: v => kwh(v) })),
+    { key: 'Crédito Disponível (kWh)', label: 'Crédito Disponível (kWh)', render: (v, row) => {
+        if (v == null) return '—';
+        // Saldo da fonte que não se comporta como saldo corrente: o crédito foi calculado, mas
+        // não é confiável. Marca com aviso (mesmo padrão do Valor Oracle divergente) em vez de
+        // esconder o número.
+        if (row['Saldo Inconsistente'] === true) {
+          return `<span class="valor-divergente" title="O saldo acumulado da fonte não se comporta como saldo corrente neste mês (a variação do saldo supera a injeção): o crédito disponível pode não ser confiável">${kwh(v)} ⚠</span>`;
+        }
+        return kwh(v);
+      }
+    },
     OBS_COL
   ];
 }
+
+// kWh com separador BR e até 2 casas ('—' quando não há valor; zero é valor e aparece)
+const kwh = v => v == null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+// 'MM/AAAA' -> 'AAAA-MM' pra ordenar como data
+const mesAnoISO = s => s ? s.split('/').reverse().join('-') : null;
+// colunas de kWh da geração, na ordem da tela (o crédito é separado: leva o aviso de saldo)
+const KWH_COLS = [
+  ['Injetado Fatura (kWh)', 'Injetado Fatura (kWh)'],
+  ['Consumo Usina Fatura (kWh)', 'Consumo Usina Fatura (kWh)'],
+  ['Saldo Acumulado Fatura (kWh)', 'Saldo Acum. Fatura (kWh)'],
+  ['Injetado Manual (kWh)', 'Injetado Manual (kWh)'],
+  ['Consumo Usina Manual (kWh)', 'Consumo Usina Manual (kWh)'],
+  ['Saldo Acumulado Manual (kWh)', 'Saldo Acum. Manual (kWh)'],
+];
 
 const brl = v => (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 // 'dd/mm/aaaa' -> 'aaaa-mm-dd' pra ordenar como data (a string BR ordena por dia, não por data)
@@ -1737,6 +1768,17 @@ function exportarFaturas() {
     // valor da MESMA nota no Oracle + a diferença contra o FattureWeb
     'Valor Oracle': f['Valor Oracle'],
     'Divergência Valor': f['Divergência Valor'],
+    // geração da USINA no mês (usinas_geracao); vazia em nota do suplemento. Números como número
+    // no Excel (nada de texto BR), e o flag de saldo por extenso porque o crédito sai sem o ⚠
+    'Mês Geração': f['Mês Geração'],
+    'Injetado Fatura (kWh)': f['Injetado Fatura (kWh)'],
+    'Consumo Usina Fatura (kWh)': f['Consumo Usina Fatura (kWh)'],
+    'Saldo Acumulado Fatura (kWh)': f['Saldo Acumulado Fatura (kWh)'],
+    'Injetado Manual (kWh)': f['Injetado Manual (kWh)'],
+    'Consumo Usina Manual (kWh)': f['Consumo Usina Manual (kWh)'],
+    'Saldo Acumulado Manual (kWh)': f['Saldo Acumulado Manual (kWh)'],
+    'Crédito Disponível (kWh)': f['Crédito Disponível (kWh)'],
+    'Saldo Inconsistente': f['Saldo Inconsistente'] == null ? null : (f['Saldo Inconsistente'] ? 'Sim' : 'Não'),
     // anotações da equipe (compartilhadas pelo SharePoint) — coluna nova entra no fim
     'Observações': obsParaExcel(f)
   }));

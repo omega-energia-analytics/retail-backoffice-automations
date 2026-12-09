@@ -273,6 +273,37 @@ do pagamento — ver a seção correspondente do [`tests/README.md`](tests/READM
 que juntá-los quebraria o resgate de pagamento do GO-MNU-01. Desde 07/12/2026 o passe é a etapa
 `stg_12_chave_normalizada` do dbt, com a mesma separação.
 
+### Geração da usina no mês (aba Faturas - Usinas)
+
+Desde 09/12/2026 a aba traz, a pedido da Neiva, a geração que a `usinas_geracao` calcula: `Mês
+Geração`, `Injetado`, `Consumo Usina` e `Saldo Acumulado` **da fatura** e **da planilha manual**
+(`GERACAO_MANUAL`), e `Crédito Disponível`, tudo em kWh. As colunas vêm da `V_MONITOR_NFF` (9 colunas
+no fim, ver o `v_monitor_nff.yml`); o app só as tipa e exibe. Os nomes na tela seguem o padrão do
+painel (`Injetado Fatura (kWh)`, ...); na view são os da `usinas_geracao` (`INJETADO_FATURA_KWH_FATURA`,
+`INJETADO_FATURA_KWH_MANUAL`, `CREDITO_DISPONIVEL_KWH`, ...).
+
+O que é preciso saber para ler certo:
+
+- **É da usina no mês, não da nota.** O valor vem na nota que a `usinas_geracao` escolheu para o
+  par usina/mês. Nota do suplemento FW+Oracle sai com `—`, e quando a usina tem duas notas
+  candidatas no mesmo mês a escolha é arbitrária (98 pares na validação de 17/11/2026; no recorte
+  vivo foram 3 de 534 usina-mês): a outra pode aparecer sem valor. O selo `+1` do `NFF Adicionais`
+  já marca esses casos.
+- **O mês dos kWh quase nunca é o mês da aba.** A aba recorta pela chegada da nota; a geração é do mês
+  anterior em ~72% dos casos (medido em 09/12/2026). Por isso a coluna `Mês Geração` (MM/AAAA) vem
+  junto: ela diz de que mês são os kWh. Não confundir com `Compet.`, que é a competência da fatura.
+- **`Crédito Disponível` pode não ser confiável.** Com `Saldo Inconsistente` (a variação do saldo
+  supera a injeção do mês) a tela mostra o número em vermelho com ⚠ e o motivo no tooltip, igual ao
+  `Valor Oracle` divergente — não esconde. Exemplo real: BA-IRM-01 em 11/2026, crédito de
+  −363.457 kWh. No Excel a coluna `Saldo Inconsistente` sai por extenso (`Sim`/`Não`).
+- **Vazio não é zero.** `—` é "sem informação" (sem linha manual, sem fatura, suplemento); `0` é
+  zero kWh de verdade e aparece como `0`.
+- **Fica de fora o mês manual sem nota.** Os meses preenchidos só na planilha manual não têm nota,
+  logo não têm data de chegada e a aba (que recorta por chegada) não os mostra (37 linhas em
+  09/12/2026). Uma visão por usina e mês resolveria; hoje não existe.
+- **Histórico e "Em aberto" não mudam:** as colunas não entram em `CAMPOS_HISTORICO` (nem no export do
+  Em aberto); é só da aba Faturas e do export dela, no fim das colunas.
+
 ### Fatura zerada: chegou, mas não há o que pagar
 
 Fatura com `Total Fatura` = 0 no FattureWeb não tem pagamento — e aparecia como "A pagar" para
@@ -707,6 +738,9 @@ commite o `.spec`.
 - **Sem a `V_MONITOR_NFF`, sem painel.** Não há fallback (ver *Fontes de dados*): permissão
   faltando ou build do dbt quebrado deixa o app sem base, com o erro na tela. Quem opera precisa da
   role `RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO`.
+- **A geração (kWh) é da usina no mês, não da nota.** Nota do suplemento e a 2ª nota de um par
+  usina/mês sem escolha da `usinas_geracao` saem sem valor, e o mês manual sem nota não aparece na
+  aba (ver *Geração da usina no mês*).
 - **A 2ª via do FattureWeb ainda não aparece no painel.** A view já traz `OUTRAS_VIAS_FW` (as
   outras faturas da mesma nota), mas o `montar_mes` não a exibe.
 - **`api.py` e `main.py` não têm teste** (camada pywebview/bootstrap). O `carregar_base()` é testado

@@ -14,6 +14,9 @@
 -- RAZOES em indicadores.py). VALOR_TICKET_MEDIO_FATURAS (reservada, sempre nula) e KWH_ENERGIA_DISPONIVEL
 -- (a Eli pediu para trocá-la por energia faturada) deixaram de ser lidas; a view ainda as publica.
 --
+-- [09/12/2026] Pedidos da Eli: entram KWH_ENERGIA_NAO_FATURADA (custo de disponibilidade), KWH_CONSUMO_PAGAS e
+-- VALOR_PAGO_COM_CONSUMO (custo médio por kWh = valor pago das faturas com consumo ÷ consumo da UC).
+--
 -- [04/12/2026] Trocado de RETAIL_DEV para RETAIL_PROD: a view foi promovida no mesmo dia em que
 -- nasceu em DEV. A barra lateral do app mostra de qual banco está lendo (selo DEV/PROD).
 --
@@ -46,10 +49,13 @@ SELECT
     VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO,
     KWH_ENERGIA_INJETADA,
     KWH_ENERGIA_FATURADA,
+    KWH_ENERGIA_NAO_FATURADA,
     KWH_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO,
     KWH_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO,
     KWH_CONSUMO_PAGAS_COM_COMPENSACAO,
     KWH_CONSUMO_PAGAS_SEM_COMPENSACAO,
     QTD_FATURAS_PAGAS_COM_COMPENSACAO_COM_CONSUMO,
-    QTD_FATURAS_PAGAS_SEM_COMPENSACAO_COM_CONSUMO
+    QTD_FATURAS_PAGAS_SEM_COMPENSACAO_COM_CONSUMO,
+    VALOR_PAGO_COM_CONSUMO,
+    KWH_CONSUMO_PAGAS
 FROM RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS

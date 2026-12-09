@@ -341,6 +341,75 @@ def test_evolucao_janela_corta_e_tudo_vai_ao_inicio():
         ind.evolucao(df, 'NAO_EXISTE', None, '2026-11', 12, HOJE)
 
 
+# --- custo médio por kWh e % sobre a energia injetada (Eli, 09/12/2026) -------------------------------
+def test_custo_medio_por_kwh_e_soma_de_valor_sobre_soma_de_kwh_nao_media():
+    df = base(
+        linha('2026-11', 'A', VALOR_PAGO_COM_CONSUMO=100.0, KWH_CONSUMO_PAGAS=1_000.0),     # R$ 0,10/kWh
+        linha('2026-11', 'B', VALOR_PAGO_COM_CONSUMO=3_000.0, KWH_CONSUMO_PAGAS=6_000.0),   # R$ 0,50/kWh
+        linha('2026-11', 'C', KWH_CONSUMO_PAGAS=500.0),                                     # sem valor: fora
+        linha('2026-11', 'D', VALOR_PAGO_COM_CONSUMO=50.0),                                 # sem kWh: fora
+    )
+    # média dos dois custos daria 0,30; o certo é 3.100 / 7.000
+    assert ind.agregar(df)['VALOR_CUSTO_MEDIO_KWH'] == 0.4429
+
+
+def test_custo_medio_por_kwh_guarda_4_casas_e_empate_vai_para_cima():
+    um = lambda valor, kwh: ind.agregar(base(linha('2026-11', 'A', VALOR_PAGO_COM_CONSUMO=valor, KWH_CONSUMO_PAGAS=kwh)))
+    assert um(1.0, 3.0)['VALOR_CUSTO_MEDIO_KWH'] == 0.3333
+    assert um(1.0, 16_000.0)['VALOR_CUSTO_MEDIO_KWH'] == 0.0001      # 0,0000625 -> 0,0001
+    assert um(5.0, 0.0)['VALOR_CUSTO_MEDIO_KWH'] is None             # sem consumo não divide
+    assert um(5.0, 8.0)['VALOR_CUSTO_MEDIO_KWH'] == 0.625
+
+
+def test_variacao_do_custo_por_kwh_nao_perde_as_casas():
+    df = base(linha('2026-10', 'A', VALOR_PAGO_COM_CONSUMO=420.0, KWH_CONSUMO_PAGAS=1_000.0),
+              linha('2026-11', 'A', VALOR_PAGO_COM_CONSUMO=423.0, KWH_CONSUMO_PAGAS=1_000.0))
+    # com 2 casas seria 0,42 -> 0,42 ("igual"); a alta real é de R$ 0,003 (0,7%)
+    assert ind.painel(df, '2026-11', None, HOJE)['variacao']['VALOR_CUSTO_MEDIO_KWH'] == {'abs': 0.003, 'rel': 0.7}
+
+
+def test_pct_da_injetada_faturada_e_nao_faturada_sao_razoes_de_somas():
+    df = base(
+        linha('2026-11', 'A', KWH_ENERGIA_INJETADA=1_000.0, KWH_ENERGIA_FATURADA=900.0, KWH_ENERGIA_NAO_FATURADA=50.0),
+        linha('2026-11', 'B', KWH_ENERGIA_INJETADA=3_000.0, KWH_ENERGIA_FATURADA=2_400.0, KWH_ENERGIA_NAO_FATURADA=250.0),
+        linha('2026-11', 'C', KWH_ENERGIA_FATURADA=999.0, KWH_ENERGIA_NAO_FATURADA=99.0),    # sem injetada: fora
+    )
+    t = ind.agregar(df)
+    assert t['PCT_ENERGIA_FATURADA_SOBRE_INJETADA'] == 82.5          # 3.300 / 4.000, não média (90 e 80)
+    assert t['PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA'] == 7.5       # 300 / 4.000
+    assert t['KWH_ENERGIA_NAO_FATURADA'] == 399.0                    # a soma do kWh, sim, traz todas as linhas
+
+
+def test_pct_da_injetada_passa_de_100_sem_travar_e_sem_injetada_fica_nulo():
+    acima = ind.agregar(base(linha('2026-10', 'A', KWH_ENERGIA_INJETADA=1_000.0, KWH_ENERGIA_FATURADA=1_036.0)))
+    assert acima['PCT_ENERGIA_FATURADA_SOBRE_INJETADA'] == 103.6
+    zero = ind.agregar(base(linha('2026-10', 'A', KWH_ENERGIA_INJETADA=0.0, KWH_ENERGIA_FATURADA=5.0)))
+    assert zero['PCT_ENERGIA_FATURADA_SOBRE_INJETADA'] is None
+
+
+def test_pct_da_injetada_respeita_o_filtro_de_tipo_de_pessoa():
+    df = base(linha('2026-11', 'A', TIPO_PESSOA='PF', KWH_ENERGIA_INJETADA=100.0, KWH_ENERGIA_NAO_FATURADA=30.0),
+              linha('2026-11', 'A', TIPO_PESSOA='PJ', KWH_ENERGIA_INJETADA=900.0, KWH_ENERGIA_NAO_FATURADA=100.0))
+    assert ind.painel(df, '2026-11', None, HOJE, tipo='PF')['valores']['PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA'] == 30.0
+    assert ind.painel(df, '2026-11', None, HOJE)['valores']['PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA'] == 13.0
+
+
+def test_casas_so_para_razoes_conhecidas():
+    assert set(ind.CASAS) <= set(ind.RAZOES)
+
+
+def test_cards_do_custo_por_kwh_e_da_energia_nao_faturada():
+    por_col = {c['col']: c for c in ind.CARDS}
+    custo = por_col['VALOR_CUSTO_MEDIO_KWH']
+    assert (custo['grupo'], custo['sub']) == ('pagamento', 'KWH_CONSUMO_PAGAS')
+    grupo_pagamento = [c['col'] for c in ind.CARDS if c['grupo'] == 'pagamento']
+    assert grupo_pagamento.index('VALOR_CUSTO_MEDIO_KWH') == grupo_pagamento.index('VALOR_PAGO') + 1
+    assert [e['col'] for e in por_col['KWH_ENERGIA_FATURADA']['extras']] == ['PCT_ENERGIA_FATURADA_SOBRE_INJETADA']
+    assert [e['col'] for e in por_col['KWH_ENERGIA_NAO_FATURADA']['extras']] == ['PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA']
+    grupo_base = [c['col'] for c in ind.CARDS if c['grupo'] == 'base']
+    assert grupo_base.index('KWH_ENERGIA_NAO_FATURADA') == grupo_base.index('KWH_ENERGIA_FATURADA') + 1
+
+
 # --- catálogo x SQL ----------------------------------------------------------------------------------
 def _colunas_da_sql():
     sql = re.sub(r'--[^\n]*', '', fonte.ler_sql())

@@ -84,11 +84,12 @@ A barra lateral mostra **de qual objeto o app está lendo** (com selo DEV/PROD).
 
 ## De onde vem cada coluna e a regra de negócio
 
-A view tem 33 colunas: 3 chaves (mês, distribuidora e tipo de pessoa) e 30 indicadores; o app lê 30
+A view tem 36 colunas: 3 chaves (mês, distribuidora e tipo de pessoa) e 33 indicadores; o app lê 31
 (`VALOR_TICKET_MEDIO_FATURAS` e `KWH_ENERGIA_DISPONIVEL`, sempre nulas, saíram da SELECT em 08/12/2026).
 **Tudo é calculado no dbt**, no projeto `serena-analytics/retail-backoffice` (modelo
 `marts/v_monitor_faturas.sql` e a cadeia `staging/v_monitor_faturas/stg_01…stg_09`); o app lê a view,
-junta linhas e calcula só as **razões** (médias por fatura e % da energia faturada, ver
+junta linhas e calcula só as **razões** (médias por fatura, % da energia faturada, custo médio por kWh e
+% da energia injetada, ver
 [Regras de junção](#regras-de-junção-o-que-a-view-não-faz)). O texto oficial de cada
 coluna é o `description` de `models/schemas/v_monitor_faturas.yml`, que vira o `COMMENT` da view. As
 regras foram pedidas pela Eli em 02/12/2026 e confirmadas por ela em 04/12/2026. **Se uma regra mudar,
@@ -189,9 +190,13 @@ partir das de apoio, que a view publica e o app lê, mas não mostra:
 | `VALOR_TICKET_MEDIO_COM_COMPENSACAO` / `…_SEM_…` (Ticket médio com/sem compensação) | R$ por fatura paga | `VALOR_PAGO_*_COMPENSACAO` ÷ `QTD_FATURAS_PAGAS_*_COMPENSACAO` |
 | `KWH_CONSUMO_MEDIO_COM_COMPENSACAO` / `…_SEM_…` (Consumo médio) | kWh por fatura paga | `KWH_CONSUMO_PAGAS_*_COMPENSACAO` ÷ `QTD_FATURAS_PAGAS_*_COMPENSACAO_COM_CONSUMO` (só as faturas **com** consumo na `fattureweb_saldos`: 100% das com compensação, 94 a 98% das sem) |
 | `PCT_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO` / `…_SEM_…` (% da energia faturada) | 100 × kWh faturado das UCs com fatura paga com (ou sem) compensação ÷ energia faturada total | `KWH_ENERGIA_FATURADA_PAGAS_*_COMPENSACAO` ÷ `KWH_ENERGIA_FATURADA`. UC sem ordem paga fica fora dos dois lados, então com + sem não fecha 100% |
+| `VALOR_CUSTO_MEDIO_KWH` (Custo médio por kWh) | R$ por kWh: quanto a Serena paga por kWh consumido (Eli, 09/12/2026: **valor pago ÷ consumo da UC**, não a energia compensada nem a faturada). Guardado e mostrado com 4/3 casas (`CASAS` no catálogo) | `VALOR_PAGO_COM_CONSUMO` ÷ `KWH_CONSUMO_PAGAS`. O valor é só o das faturas pagas **com** consumo (99,4% do valor pago em nov/2026), para valor e kWh virem das mesmas faturas; ÷ `VALOR_PAGO` daria R$ 0,4250 em vez de 0,4226 |
+| `PCT_ENERGIA_FATURADA_SOBRE_INJETADA` / `PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA` (% da energia injetada) | 100 × energia faturada (ou não faturada) ÷ energia injetada do recorte (Eli, 09/12/2026: o percentual é sobre a injetada alocada às UCs) | `KWH_ENERGIA_FATURADA` (ou `KWH_ENERGIA_NAO_FATURADA`) ÷ `KWH_ENERGIA_INJETADA`. Linhas sem injetada ficam fora (nov/2026: 10 linhas, 25,9 mil kWh). **Pode passar de 100%** (out/2026: 103,4%) e as duas partes não precisam fechar 100%: a injetada inclui UCs ainda sem fatura |
 
 Na tela, ticket, consumo e % da energia faturada são **linhas dos dois cards de compensação**; as seis
-colunas continuam disponíveis no Detalhe, na Evolução e no Excel.
+colunas continuam disponíveis no Detalhe, na Evolução e no Excel. O custo médio por kWh é um card do
+grupo Pagamento (com o consumo embaixo) e os dois % da injetada são a linha dos cards de energia faturada e
+não faturada, em Base e faturamento.
 
 ### Recebimento das faturas Serena
 
@@ -208,6 +213,8 @@ Leem a fatura Serena (`stg_03`), pelo `TOTAL_FATURAMENTO` (nulo conta 0).
 |---|---|---|---|
 | `KWH_ENERGIA_INJETADA` (Energia injetada) | Saldos (`stg_05`) | Soma de `ENERGIA_INJETADA` da `fattureweb_saldos` por mês e distribuidora, em kWh. A tabela já trata COELBA e CELPE (que não informam compensado em kWh). Calculada por **balanço de saldo**, então **pode ser negativa** numa UC. Nula quando os saldos não têm linha no mês. A Eli tinha citado colunas da `v_fattureweb_faturamento`, mas a indicada para COELBA/CELPE é valor em R$, não kWh; ela aprovou esta fonte em 04/12/2026. | soma |
 | `KWH_ENERGIA_FATURADA` (Energia faturada) | Fatura Serena (`stg_03`) | Soma de `ENERGIA_FATURADA` (kWh) das faturas **faturadas** (mesmos status do `VALOR_FATURADO`). Energia nula conta 0. Card ao lado da energia injetada, em Base e faturamento. | soma |
+| `KWH_ENERGIA_NAO_FATURADA` (Energia não faturada) | Fatura Serena (`stg_03`) | Soma de `ENERGIA_NAO_FATURADA` (kWh) das faturas **faturadas** (mesmos status do `VALOR_FATURADO`). **Não é medição:** é o **custo de disponibilidade**, uma constante por tipo de ligação da UC (trifásico 100, bifásico 50, monofásico 30 kWh por fatura; a Eli confirmou em 09/12/2026). Tipo de ligação nulo conta 0 (nov/2026: nenhuma fatura faturada sem tipo). Card ao lado da energia faturada. | soma |
+| `KWH_CONSUMO_PAGAS` (Consumo das faturas pagas) | Compensação (`stg_09`) | Soma do consumo da UC no mês (`fattureweb_saldos`) das faturas pagas, com + sem compensação (= `KWH_CONSUMO_PAGAS_COM_COMPENSACAO` + `…_SEM_…`). Denominador do custo médio por kWh; aparece embaixo do card dele, no grupo Pagamento. | soma |
 | `KWH_ENERGIA_DISPONIVEL` | — | **Não lida pelo app** desde 08/12/2026. A view ainda a publica, sempre nula. A Eli pediu para trocá-la por energia faturada. | — |
 
 ### Listas de status (exclusão, de propósito)
@@ -277,13 +284,15 @@ de um jeito (`indicadores.agregar`):
 - **Arredondamento igual ao do Snowflake** (empate vai para cima). 25 de 32 UCs = 78,125%: a view
   publica 78,13 e o `round` do Python daria 78,12. Conferido contra a base real em 04/12/2026: o %
   recalculado bate com o da view nas 420 linhas, nos três percentuais.
-- **Médias por fatura e % da energia faturada são razões de somas** (`RAZOES`): ticket =
+- **Médias por fatura, custo por kWh e % da energia são razões de somas** (`RAZOES`): ticket =
   Σ valor ÷ Σ faturas, consumo = Σ kWh ÷ Σ faturas com consumo, % da energia = Σ kWh das pagas ÷ Σ kWh
-  faturado. Valem igual para uma linha, um recorte ou o total, e só entram linhas que têm os dois lados.
+  faturado, custo por kWh = Σ valor das faturas com consumo ÷ Σ kWh de consumo, % da injetada = Σ kWh
+  faturado (ou não faturado) ÷ Σ kWh injetado. Valem igual para uma linha, um recorte ou o total, e só entram linhas que têm os dois lados.
   Média das médias daria outro número (ex.: 10 R$/fatura numa distribuidora e 111 noutra dá 101 no
   total, não 60). Conferido na base real em 08/12/2026 (nov/2026, todas as distribuidoras): ticket com
   compensação R$ 293,88 e sem R$ 1.521,23; consumo 1.090,7 e 1.309,8 kWh; 75,21% e 15,97% da energia
-  faturada.
+  faturada. Em 09/12/2026, na view do DEV (mesma nov/2026): custo médio R$ 0,4226/kWh (out: 0,4354),
+  energia não faturada 945.920 kWh (= soma da `V_FATURA_SERENA`), 5,35% da injetada, e 93,96% faturada.
 - **Filtro Pessoa (Todos / PF / PJ).** A view tem uma linha por tipo; o filtro recorta antes de juntar,
   em todas as telas, no resumo e no Excel (a aba Info diz qual tipo estava ativo). "Todos" soma os tipos,
   inclusive `NAO IDENTIFICADO`, que **só aparece em Todos**: PF + PJ fica um pouco abaixo (nov/2026: 24 de
@@ -334,10 +343,11 @@ de um jeito (`indicadores.agregar`):
 - **Acesso da Eli**: leitura na `RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS` e uso de um warehouse. O app
   lê PROD desde 04/12/2026 (antes, `RETAIL_DEV`); trocar de banco é editar só o `FROM` do
   `scripts/sql/stg_monitor_faturas.sql`.
-- **Em espera pela Eli** (ela confirma em 09/12/2026): o denominador do **custo médio por kWh** (consumo
-  da UC, ~R$ 0,42/kWh em nov/2026, energia compensada ou faturada?) e a **energia não faturada**, em kWh e
-  em p.p. (custo de disponibilidade de 30/50/100 kWh por tipo de ligação? p.p. sobre a injetada?). Os dois
-  precisam de coluna na view (suíte do dbt antes) e de card aqui.
+- **Custo médio por kWh e energia não faturada: prontos no DEV, falta promover a view.** A Eli respondeu
+  em 09/12/2026 (custo = valor pago ÷ consumo da UC; não faturada = custo de disponibilidade; % sobre a
+  injetada). O app já pede as 3 colunas novas (`KWH_ENERGIA_NAO_FATURADA`, `VALOR_PAGO_COM_CONSUMO`,
+  `KWH_CONSUMO_PAGAS`) e **a view de `RETAIL_PROD` ainda não as tem**: commitar e promover o dbt
+  **antes** de subir o app, ou ele falha com "invalid identifier" ao abrir.
 - **Promoção**: as duas views estão em `RETAIL_PROD` e foram validadas lá em 09/12/2026 (o grão por tipo e
   as colunas novas; a lista de ordens, que fecha com o card em todo mês e recorte). Para testar uma mudança
   de view antes de promovê-la, troque o `FROM` do `.sql` correspondente para `RETAIL_DEV` e volte antes

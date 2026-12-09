@@ -75,6 +75,7 @@ def test_escolhida_sem_linha_no_mes_e_avisada():
 def test_formato_brasileiro_sem_locale():
     assert resumo.fmt(6914396.36, 'brl') == 'R$ 6.914.396,36'
     assert resumo.fmt(-12.5, 'brl') == '-R$ 12,50'
+    assert resumo.fmt(0.4251, 'brl_kwh') == 'R$ 0,425/kWh'
     assert resumo.fmt(98.74, 'pct') == '98,74%'
     assert resumo.fmt(17241, 'qtd') == '17.241'
     assert resumo.fmt(1500.4, 'kwh') == '1.500 kWh'

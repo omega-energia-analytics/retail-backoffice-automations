@@ -14,8 +14,9 @@ cada tipo de coluna se junta de um jeito:
 - NULO não é ZERO. Na view, 0 é "a fonte tem dado e nada caiu na condição"; nulo é "a fonte não
   tem linha para esse mês e distribuidora". A soma usa `min_count=1` para que tudo-nulo continue
   nulo (e a tela mostre "sem dado"), em vez de virar um 0 que afirma uma coisa que ninguém mediu.
-- Média por fatura e "% da energia faturada" NÃO existem na view: são DERIVADAS aqui, sempre como
-  razão de somas (ver RAZOES), então valem igual para uma linha, um recorte ou o total.
+- Média por fatura, "% da energia faturada", custo médio por kWh e % da energia injetada NÃO existem
+  na view: são DERIVADAS aqui, sempre como razão de somas (ver RAZOES), então valem igual para uma
+  linha, um recorte ou o total.
 
 O catálogo (COLUNAS, GRUPOS, CARDS) também mora aqui, e não no JS, para ser testável: o teste
 `test_catalogo_cobre_a_sql` garante que toda coluna da SQL tem rótulo (ou é de apoio) e que toda
@@ -130,7 +131,31 @@ COLUNAS = {
         rotulo='Energia faturada', unidade='kwh', sentido=0,
         ajuda='Energia das faturas Serena faturadas no mês (mesmos status do "Faturado"), em kWh. '
               'É o denominador do "% da energia faturada" dos cards de compensação.'),
+    'KWH_ENERGIA_NAO_FATURADA': dict(
+        rotulo='Energia não faturada', unidade='kwh', sentido=0,
+        ajuda='Custo de disponibilidade das faturas Serena faturadas no mês (mesmos status do "Faturado"): '
+              '30, 50 ou 100 kWh por fatura, conforme a UC seja monofásica, bifásica ou trifásica. Não é '
+              'medição: é uma constante por tipo de ligação.'),
+    'KWH_CONSUMO_PAGAS': dict(
+        rotulo='Consumo das faturas pagas', unidade='kwh', sentido=0,
+        ajuda='Consumo da UC no mês (kWh, fattureweb_saldos) somado nas faturas pagas, com e sem '
+              'compensação. É o denominador do custo médio por kWh.'),
     # --- derivadas: não existem na view; o app calcula como razão de somas (ver RAZOES) ---
+    'VALOR_CUSTO_MEDIO_KWH': dict(
+        rotulo='Custo médio por kWh', unidade='brl_kwh', sentido=0,
+        ajuda='Quanto a Serena paga por kWh: valor pago às distribuidoras ÷ consumo da UC no mês, só nas '
+              'faturas pagas que têm consumo (R$ por kWh). É o consumo da UC, não a energia compensada nem '
+              'a faturada. No total de várias linhas é Σ valor ÷ Σ kWh, não média de médias.'),
+    'PCT_ENERGIA_FATURADA_SOBRE_INJETADA': dict(
+        rotulo='% da injetada faturada', unidade='pct', sentido=0,
+        ajuda='Energia faturada ÷ energia injetada do mesmo recorte: quanto da energia injetada alocada às '
+              'UCs virou energia faturada. Linhas sem energia injetada (UC sem saldo no mês) ficam fora da conta. '
+              'Pode passar de 100%, porque a injetada e a faturada nem sempre fecham no mesmo mês.'),
+    'PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA': dict(
+        rotulo='% da injetada não faturada', unidade='pct', sentido=0,
+        ajuda='Energia não faturada (custo de disponibilidade) ÷ energia injetada do mesmo recorte. Não '
+              'precisa fechar 100% com a faturada: a injetada inclui UCs ainda sem fatura. Linhas sem energia '
+              'injetada ficam fora da conta.'),
     'VALOR_TICKET_MEDIO_COM_COMPENSACAO': dict(
         rotulo='Ticket médio com compensação', unidade='brl', sentido=0,
         ajuda='Valor pago ÷ faturas pagas, só das faturas pagas COM compensação (R$ por fatura). '
@@ -170,6 +195,7 @@ APOIO = [
     'KWH_CONSUMO_PAGAS_SEM_COMPENSACAO',
     'QTD_FATURAS_PAGAS_COM_COMPENSACAO_COM_CONSUMO',
     'QTD_FATURAS_PAGAS_SEM_COMPENSACAO_COM_CONSUMO',
+    'VALOR_PAGO_COM_CONSUMO',
 ]
 
 # Razão = fator × Σ numerador ÷ Σ denominador, só nas linhas que têm os dois. Fator 100 = percentual,
@@ -188,7 +214,15 @@ RAZOES = {
     'KWH_CONSUMO_MEDIO_SEM_COMPENSACAO': ('KWH_CONSUMO_PAGAS_SEM_COMPENSACAO', 'QTD_FATURAS_PAGAS_SEM_COMPENSACAO_COM_CONSUMO', 1),
     'PCT_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO': ('KWH_ENERGIA_FATURADA_PAGAS_COM_COMPENSACAO', 'KWH_ENERGIA_FATURADA', 100),
     'PCT_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO': ('KWH_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO', 'KWH_ENERGIA_FATURADA', 100),
+    # Custo por kWh: o valor é só o das faturas COM consumo (a view o publica à parte), para valor e kWh
+    # virem das mesmas faturas. % sobre a injetada (Eli, 09/12/2026): faturada e não faturada ÷ injetada.
+    'VALOR_CUSTO_MEDIO_KWH': ('VALOR_PAGO_COM_CONSUMO', 'KWH_CONSUMO_PAGAS', 1),
+    'PCT_ENERGIA_FATURADA_SOBRE_INJETADA': ('KWH_ENERGIA_FATURADA', 'KWH_ENERGIA_INJETADA', 100),
+    'PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA': ('KWH_ENERGIA_NAO_FATURADA', 'KWH_ENERGIA_INJETADA', 100),
 }
+# Casas decimais da razão (padrão 2). R$ por kWh fica em 4: com 2 casas, R$ 0,42 -> 0,43 pareceria
+# +2,4% quando a alta real é bem menor.
+CASAS = {'VALOR_CUSTO_MEDIO_KWH': 4}
 # Das razões, as que a view NÃO publica: só o app calcula.
 DERIVADAS = [c for c in RAZOES if c not in ('PCT_PAGO_NO_PRAZO', 'PCT_PAGO_FORA_DO_PRAZO', 'PCT_FATURADO')]
 # O que o app lê da view (e o `.sql` precisa trazer): o catálogo menos as derivadas, mais o apoio.
@@ -213,6 +247,8 @@ GRUPOS = [
 # do número (hoje só o Cadastro divergente; a lista vem de outra view, ver ordens.py).
 CARDS = [
     dict(grupo='pagamento', col='VALOR_PAGO', sub='QTD_FATURAS_PAGAS', sub_rotulo='faturas pagas', icone='nota'),
+    dict(grupo='pagamento', col='VALOR_CUSTO_MEDIO_KWH', sub='KWH_CONSUMO_PAGAS', sub_rotulo='de consumo',
+         icone='ticket'),
     dict(grupo='pagamento', col='PCT_PAGO_NO_PRAZO', sub='VALOR_PAGO_NO_PRAZO', sub_rotulo='pagos no prazo',
          icone='cal-ok', medidor=True),
     dict(grupo='pagamento', col='PCT_PAGO_FORA_DO_PRAZO', sub='VALOR_PAGO_FORA_DO_PRAZO',
@@ -236,7 +272,10 @@ CARDS = [
          icone='doc-check', medidor=True),
     dict(grupo='base', col='VALOR_FATURADO', icone='doc'),
     dict(grupo='base', col='KWH_ENERGIA_INJETADA', icone='sol'),
-    dict(grupo='base', col='KWH_ENERGIA_FATURADA', icone='bateria'),
+    dict(grupo='base', col='KWH_ENERGIA_FATURADA', icone='bateria',
+         extras=[dict(col='PCT_ENERGIA_FATURADA_SOBRE_INJETADA', rotulo='da energia injetada')]),
+    dict(grupo='base', col='KWH_ENERGIA_NAO_FATURADA', icone='raio-off',
+         extras=[dict(col='PCT_ENERGIA_NAO_FATURADA_SOBRE_INJETADA', rotulo='da energia injetada')]),
     dict(grupo='recebimento', col='VALOR_FATURAS_SERENA_RECEBIDO', icone='check'),
     dict(grupo='recebimento', col='VALOR_FATURAS_SERENA_PENDENTE_RECEBIMENTO', icone='relogio'),
 ]
@@ -344,13 +383,13 @@ def preparar(df):
     return df.reset_index(drop=True)
 
 
-def _arred2(x):
-    """Arredonda a 2 casas como o ROUND do Snowflake: empate vai PARA CIMA.
+def _arred(x, casas=2):
+    """Arredonda como o ROUND do Snowflake: empate vai PARA CIMA.
 
     O `round` do Python arredonda empate para o PAR, e o empate é real aqui: 25 de 32 UCs são
     78,125% exatos, que a view publica como 78,13 e `round` daria 78,12 (EQUATORIAL PA,
     mai/2024). Sem isto, o % de UMA distribuidora divergiria da própria view em 0,01."""
-    return float(Decimal(str(x)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+    return float(Decimal(str(x)).quantize(Decimal(1).scaleb(-casas), rounding=ROUND_HALF_UP))
 
 
 def agregar(linhas):
@@ -367,7 +406,8 @@ def agregar(linhas):
         # ordem no SIGMA') não entra nem no numerador nem no denominador do total.
         ok = linhas[num].notna() & linhas[den].notna()
         d = linhas.loc[ok, den].sum()
-        out[col] = _arred2(fator * float(linhas.loc[ok, num].sum()) / float(d)) if ok.any() and d else None
+        out[col] = (_arred(fator * float(linhas.loc[ok, num].sum()) / float(d), CASAS.get(col, 2))
+                    if ok.any() and d else None)
     return out
 
 
@@ -405,7 +445,7 @@ def variacao(col, atual, anterior):
     None); o resto em valor absoluto e relativo (%). None quando falta um dos lados."""
     if atual is None or anterior is None:
         return None
-    dif = round(atual - anterior, 2)
+    dif = round(atual - anterior, CASAS.get(col, 2))
     if COLUNAS[col]['unidade'] == 'pct':
         return {'abs': dif, 'rel': None}
     rel = round(100 * (atual - anterior) / abs(anterior), 1) if anterior else None

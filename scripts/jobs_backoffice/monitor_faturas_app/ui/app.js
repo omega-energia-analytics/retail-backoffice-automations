@@ -87,6 +87,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const NF0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 const NF1 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const NF2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const NF3 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const NFc = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 const COL = c => state.catalogo.colunas[c];
@@ -113,11 +114,13 @@ function fmt(v, unidade, curto = false) {
     case 'pct': return NF2.format(v) + '%';
     case 'brl': return 'R$ ' + (curto ? compacto(v) : NF2.format(v));
     case 'kwh': return (curto ? compacto(v) : NF0.format(v)) + ' kWh';
+    case 'brl_kwh': return 'R$ ' + NF3.format(v) + '/kWh';   // R$ por kWh: centavos não bastam (0,425)
     default: return curto ? compacto(v, 1e6) : NF0.format(v);
   }
 }
 // eixo: um estilo só por eixo — inteiro abaixo de 10 mil, compacto se algum tick chega lá
 function fmtEixo(v, unidade, compactar) {
+  if (unidade === 'brl_kwh') return 'R$ ' + NF3.format(v);
   const n = compactar
     ? (Math.abs(v) >= 1e6 ? NFc.format(v / 1e6) + ' mi' : Math.abs(v) >= 1e3 ? NFc.format(v / 1e3) + ' mil' : NF0.format(v))
     : (unidade === 'pct' ? NFc.format(v) : NF0.format(v));
@@ -574,7 +577,7 @@ function desenharLinha(el, e, series, meta) {
   const M = { t: 18, r: 104, b: 34, l: 76 };
   const pw = W - M.l - M.r, ph = H - M.t - M.b, n = e.meses.length;
   let lo = Math.min(...todos), hi = Math.max(...todos);
-  if (meta.unidade !== 'pct') lo = Math.min(lo, 0);   // magnitude parte do zero; % aproxima
+  if (meta.unidade !== 'pct' && meta.unidade !== 'brl_kwh') lo = Math.min(lo, 0);   // magnitude parte do zero; % e preço unitário aproximam
   const ticks = ticksBonitos(lo, hi);
   const t0 = ticks[0], t1 = ticks[ticks.length - 1];
   const compactar = ticks.some(t => Math.abs(t) >= 1e4);
@@ -858,7 +861,7 @@ function infoExport(extra = [], comRegras = true) {
     ] : []),
   ];
 }
-const sufixo = u => ({ pct: '%', brl: 'R$', kwh: 'kWh', qtd: 'qtd' }[u]);
+const sufixo = u => ({ pct: '%', brl: 'R$', brl_kwh: 'R$/kWh', kwh: 'kWh', qtd: 'qtd' }[u]);
 const cabecalho = c => `${COL(c).rotulo} (${sufixo(COL(c).unidade)})`;
 
 async function exportarDist() {

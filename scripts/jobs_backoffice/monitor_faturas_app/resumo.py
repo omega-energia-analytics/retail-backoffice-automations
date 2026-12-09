@@ -40,6 +40,8 @@ def fmt(v, unidade):
         return ('-' if v < 0 else '') + f'R$ {_num(abs(v), 2)}'
     if unidade == 'kwh':
         return f'{_num(v)} kWh'
+    if unidade == 'brl_kwh':
+        return ('-' if v < 0 else '') + f'R$ {_num(abs(v), 3)}/kWh'
     return _num(v)
 
 

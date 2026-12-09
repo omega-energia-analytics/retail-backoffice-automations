@@ -630,7 +630,16 @@ a maior parte no dbt) e todas com chance de voltar:
 Pré-requisitos: Windows com VPN, `scripts/jobs_backoffice/.env` preenchido (Snowflake + Microsoft
 Graph), Python 3.11+. Setup completo no [README raiz](../../../README.md#primeiro-setup).
 
-A partir da raiz do repo:
+**Para quem não mexe no VS Code:** duplo clique em [`abrir_monitor_nff.bat`](abrir_monitor_nff.bat) (dá
+para criar um atalho dele na área de trabalho). Ele faz `git pull --ff-only`, cria o `.venv` e instala as
+dependências na primeira vez (e quando o `requirements.txt` desta pasta mudar) e abre o app. Se a
+atualização falhar (sem rede/VPN, ou arquivo alterado à mão), avisa e abre a versão que já está na pasta.
+Precisa de Git e Python 3, do repositório clonado e do `scripts/jobs_backoffice/.env`, que não vai no git.
+O `git pull` atualiza o branch em que o clone está, então quem só usa o app deve deixar o clone no `main`.
+O envio do Quick Invoices continua pedindo o Excel instalado. O mesmo `.bat` existe no
+[Monitor de Faturas](../monitor_faturas_app/README.md) e os dois dividem o `.venv` da raiz.
+
+Pelo terminal, a partir da raiz do repo:
 
 ```powershell
 pip install -r requirements.txt      # deps do repo todo, inclui pywebview

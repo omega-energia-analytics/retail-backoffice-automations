@@ -1,0 +1,2 @@
+# .bat precisa de CRLF (rotulos e blocos do cmd quebram com LF puro), independente do autocrlf.
+*.bat text eol=crlf

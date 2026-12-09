@@ -11,6 +11,16 @@ catálogo de [`indicadores.py`](indicadores.py) (é o texto do ícone ⓘ de cad
 
 ## Rodar
 
+**Para quem não mexe no VS Code:** duplo clique em [`abrir_monitor_faturas.bat`](abrir_monitor_faturas.bat)
+(dá para criar um atalho dele na área de trabalho). Ele faz `git pull --ff-only`, cria o `.venv` e instala
+as dependências na primeira vez (e quando o `requirements.txt` mudar) e abre o app. Se a atualização
+falhar (sem rede/VPN, ou arquivo alterado à mão), avisa e abre a versão que já está na pasta. Precisa de
+Git e Python 3 instalados, do repositório clonado e do `scripts/jobs_backoffice/.env`, que não vai no
+git. O `git pull` atualiza o branch em que o clone está, então quem só usa o app deve deixar o clone no
+`main`.
+
+Pelo terminal:
+
 ```
 cd scripts\jobs_backoffice\monitor_faturas_app
 ..\..\..\.venv\Scripts\python.exe main.py

@@ -37,6 +37,9 @@ anotacoes.py → anotações por fatura, compartilhadas pelo SharePoint (um JSON
 quick_invoices.py → tela "QuickInvoices - Usinas": busca, classifica e envia à planilha ADFDI
               (reaproveita scripts/app/create_quick_invoices.py — ver a seção própria abaixo)
 ui/         → HTML/CSS/JS servidos localmente (sem framework, sem build, sem CDN)
+parceiros.py → tela "Faturas Parceiro" (planilha de contratos): DESLIGADA no menu desde 09/12/2026
+              (não está em uso). O código segue todo no lugar; para religar, descomente o botão
+              `data-view="parceiros"` no menu do ui/index.html.
 ```
 
 Não há servidor nem porta: o `pywebview` embute o WebView do sistema e o JS chama Python direto via

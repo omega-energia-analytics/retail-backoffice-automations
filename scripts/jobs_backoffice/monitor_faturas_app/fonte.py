@@ -15,14 +15,16 @@ from dotenv import load_dotenv
 SCRIPTS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 ENV_PATH = os.path.join(SCRIPTS_ROOT, 'jobs_backoffice', '.env')
 SQL_PATH = os.path.join(SCRIPTS_ROOT, 'sql', 'stg_monitor_faturas.sql')
+# Lista das ordens do botão "exportar" do card Cadastro divergente (lida só no clique).
+SQL_ORDENS_PATH = os.path.join(SCRIPTS_ROOT, 'sql', 'stg_monitor_faturas_cadastro_divergente.sql')
 
 # A view inteira leva ~9 s (medido em 04/12/2026, warehouse livre). O teto é folgado para
 # warehouse com fila, mas existe: sem ele a tela ficaria carregando para sempre.
 TIMEOUT_S = 180
 
 
-def ler_sql():
-    with open(SQL_PATH, 'r', encoding='utf-8') as f:
+def ler_sql(caminho=None):
+    with open(caminho or SQL_PATH, 'r', encoding='utf-8') as f:
         return f.read()
 
 
@@ -56,14 +58,24 @@ def _conectar():
     )
 
 
-def carregar_view():
-    """A view inteira como DataFrame cru (tipos do conector; `indicadores.preparar` normaliza)."""
+def _ler(sql):
     conn = _conectar()
     try:
         cur = conn.cursor()
-        cur.execute(ler_sql(), timeout=TIMEOUT_S)
+        cur.execute(sql, timeout=TIMEOUT_S)
         df = cur.fetch_pandas_all()
     finally:
         conn.close()
-    print(f'[fonte] {len(df)} linhas lidas de {nome_fonte()}', flush=True)
+    print(f'[fonte] {len(df)} linhas lidas de {nome_fonte(sql)}', flush=True)
     return pd.DataFrame(df)
+
+
+def carregar_view():
+    """A view inteira como DataFrame cru (tipos do conector; `indicadores.preparar` normaliza)."""
+    return _ler(ler_sql())
+
+
+def carregar_ordens():
+    """A lista de ordens com cadastro divergente, crua (`ordens.preparar` normaliza). Só o botão do
+    card chama isto: o app abre e funciona sem ela."""
+    return _ler(ler_sql(SQL_ORDENS_PATH))

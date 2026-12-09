@@ -17,9 +17,9 @@
 -- [04/12/2026] Trocado de RETAIL_DEV para RETAIL_PROD: a view foi promovida no mesmo dia em que
 -- nasceu em DEV. A barra lateral do app mostra de qual banco está lendo (selo DEV/PROD).
 --
--- ATENÇÃO (08/12/2026): esta SELECT pede o grão por tipo e as colunas novas, que só existem em
--- RETAIL_DEV até a view ser promovida. Promover a view ANTES de pôr este app em uso; para testar o
--- app antes disso, troque o FROM abaixo por RETAIL_DEV (e volte antes de commitar).
+-- [09/12/2026] A view com o grão por tipo e as colunas novas já está em RETAIL_PROD e foi validada lá. Para
+-- testar uma mudança de view antes de promovê-la, troque o FROM abaixo por RETAIL_DEV (e volte antes de
+-- commitar).
 SELECT
     MES_REFERENCIA,
     DISTRIBUIDORA,

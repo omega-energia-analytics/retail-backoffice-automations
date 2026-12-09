@@ -99,6 +99,13 @@ select:disabled { opacity: .5; }
 .tile-rotulo { flex: 1; font-weight: 600; color: var(--text-2); font-size: 13.5px; line-height: 1.25; }
 .tile-info { width: 18px; height: 18px; color: var(--muted); flex: none; cursor: help; }
 .tile-info:hover { color: var(--text); }
+/* Exportar as ordens por trás do card (Cadastro divergente): ao lado do ⓘ, sem abrir a Evolução do card */
+.tile-baixar {
+  width: 28px; height: 28px; padding: 5px; flex: none; cursor: pointer;
+  background: transparent; border: 1px solid var(--border); border-radius: 7px; color: var(--text-2);
+}
+.tile-baixar svg { width: 100%; height: 100%; display: block; }
+.tile-baixar:hover, .tile-baixar:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
 .tile-valor { font-size: 28px; font-weight: 650; line-height: 1.15; margin-top: 4px; }  /* figuras proporcionais */
 .tile-valor.vazio { color: var(--muted); font-weight: 500; }
 .tile-sub { color: var(--muted); font-size: 12.5px; line-height: 1.4; }

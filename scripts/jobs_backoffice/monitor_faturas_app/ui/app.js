@@ -376,9 +376,16 @@ function tileHTML(card, p) {
     ? `<div class="medidor" role="meter" aria-label="${esc(meta.rotulo)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}">` +
       `<span style="width:${Math.max(0, Math.min(100, v))}%"></span></div>`
     : '';
+  // Card com lista por trás (Cadastro divergente): botão para exportar as ordens, só quando há alguma.
+  // Fica ao lado do ⓘ e NÃO abre a Evolução (ver o clique em ligarEventos).
+  const baixar = card.lista && v > 0
+    ? `<button type="button" class="tile-baixar" data-lista="${esc(card.lista)}"
+         title="Exportar em Excel as ${esc(NF0.format(v))} ordens (mês e filtros da tela)"
+         aria-label="Exportar em Excel as ${esc(NF0.format(v))} ordens de ${esc(meta.rotulo)}">${icone('baixar')}</button>`
+    : '';
   return `<div class="tile" role="button" tabindex="0" data-col="${card.col}"
             aria-label="${esc(meta.rotulo)}: ${esc(fmt(v, meta.unidade))}. Abrir a evolução.">
-      ${topo()}
+      ${topo(baixar)}
       <div class="tile-valor${v == null ? ' vazio' : ''}" title="${esc(fmt(v, meta.unidade))}">${esc(fmt(v, meta.unidade, true))}</div>
       ${medidor}
       <div class="tile-sub">${sub}</div>
@@ -836,7 +843,8 @@ function renderDetalhe() {
 }
 
 // ---------------------------------------------------------------- exportação
-function infoExport(extra = []) {
+// `comRegras` = false nas listas de ordens: as regras de total e de nulo × zero são dos indicadores.
+function infoExport(extra = [], comRegras = true) {
   return [
     ['Exportado em', new Date().toLocaleString('pt-BR')],
     ['Base consultada no Snowflake em', dataHora(state.carregadoEm)],
@@ -844,8 +852,10 @@ function infoExport(extra = []) {
     ['Mês de referência', `${mesExtenso(state.mes)} (${mesInfo(state.mes).situacao})`],
     ['Tipo de pessoa', tipoTxt()],
     ...extra,
-    ['Regra dos totais', 'Quantidade, R$ e kWh somam; percentuais e médias por fatura são recalculados a partir das somas (Σ ÷ Σ), não são média de % nem de médias.'],
-    ['Nulo × zero', 'Vazio = a fonte não tem dado para o mês e a distribuidora; 0 = tem dado e nada caiu na condição.'],
+    ...(comRegras ? [
+      ['Regra dos totais', 'Quantidade, R$ e kWh somam; percentuais e médias por fatura são recalculados a partir das somas (Σ ÷ Σ), não são média de % nem de médias.'],
+      ['Nulo × zero', 'Vazio = a fonte não tem dado para o mês e a distribuidora; 0 = tem dado e nada caiu na condição.'],
+    ] : []),
   ];
 }
 const sufixo = u => ({ pct: '%', brl: 'R$', kwh: 'kWh', qtd: 'qtd' }[u]);
@@ -963,9 +973,53 @@ async function copiarTexto(txt) {
   }
 }
 
-async function exportar(linhas, nome, info) {
-  const r = await chamar(() => api().exportar_excel(linhas, nome, info));
+async function exportar(linhas, nome, info, colunasData) {
+  const r = await chamar(() => api().exportar_excel(linhas, nome, info, colunasData || null));
   if (r && !r.cancelado) toast(`Exportado: ${r.caminho}`);
+  return r;
+}
+
+// ---------------------------------------------------------------- listas por trás dos cards
+// O número do card vem da view agregada; as ordens, de outra view, lida só neste clique (1ª vez; depois
+// fica em cache até o Atualizar). Mesmo mês e mesmos filtros da tela. O backend confere o número de
+// linhas com o do card, e a tela avisa quando não bate em vez de entregar uma lista que contradiz o card.
+let listaOcupada = false;
+async function exportarLista(id) {
+  if (listaOcupada) return;
+  listaOcupada = true;
+  try {
+    if (id === 'cadastro_divergente') await exportarCadastroDivergente();
+  } finally {
+    listaOcupada = false;
+  }
+}
+
+async function exportarCadastroDivergente() {
+  const d = await chamar(() => api().ordens_cadastro_divergente(state.mes, distArgs(), state.tipo), {
+    overlay: true, msg: 'Lendo as ordens com cadastro divergente no Snowflake…',
+  });
+  if (!d) return;
+  if (!d.qtd) { toast('Nenhuma ordem com cadastro divergente neste mês e recorte.'); return; }
+  const situacao = mesInfo(state.mes).situacao;
+  const extra = [
+    ['Lista', 'Ordens de pagamento do SIGMA com status "cadastro divergente", uma por linha: as que o card "Cadastro divergente" conta.'],
+    ['Distribuidora', recorteCompleto()],
+    ['Ordens na lista', d.qtd],
+    ['Valor total das ordens (R$)', d.valor_total],
+    ['Card "Cadastro divergente" na tela', d.card],
+    ['Conferência', d.confere ? 'A lista fecha com o card.' : `ATENÇÃO: ${d.aviso}`],
+    ['Lista consultada no Snowflake em', dataHora(d.lista_em)],
+    ['Fonte da lista', d.fonte],
+    ['UC (SIGMA) e UC consolidada', 'A UC (SIGMA) é o código para procurar a ordem no SIGMA. A consolidada é a numeração do Fattureweb, outro número na maioria das ordens.'],
+    ['Motivo da divergência', 'Texto que o SIGMA registra; pode juntar mais de um erro, separados por vírgula.'],
+    ['Privacidade', 'A lista não traz o nome do titular nem quem aprovou ou cancelou a ordem.'],
+  ];
+  if (situacao !== 'passado') {
+    extra.push(['Atenção', `${d.rotulo} está ${situacao}: ordens podem entrar ou sair da lista até o mês fechar.`]);
+  }
+  const nome = `monitor_faturas_cadastro_divergente_${d.mes}_${arquivoSeguro(recorteTxt())}.xlsx`;
+  const r = await exportar(d.linhas, nome, infoExport(extra, false), d.colunas_data);
+  if (r && !r.cancelado && !d.confere) toast(`Exportado, mas ${d.aviso}`, 'erro');
 }
 
 // ---------------------------------------------------------------- eventos e início
@@ -1063,8 +1117,14 @@ function ligarEventos() {
     $('sel-indicador').value = state.evolCol;
     irPara('evolucao');
   };
-  $('grupos').onclick = ev => { if (!ev.target.closest('.tile-info')) abrirCard(ev.target); };
+  $('grupos').onclick = ev => {
+    const baixar = ev.target.closest('.tile-baixar');
+    if (baixar) { exportarLista(baixar.dataset.lista); return; }
+    if (!ev.target.closest('.tile-info')) abrirCard(ev.target);
+  };
   $('grupos').onkeydown = ev => {
+    // Enter/Espaço no botão do card ativam o botão (clique nativo), não abrem a Evolução do card.
+    if (ev.target.closest('.tile-baixar')) return;
     if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrirCard(ev.target); }
   };
   let redim = null;

@@ -209,7 +209,8 @@ GRUPOS = [
 # Um card = uma coluna principal (valor grande, variação e minilinha) + opcionalmente uma
 # secundária na linha de baixo, lida como "<valor> <sub_rotulo>" ('15.758 UCs faturadas') e uma lista
 # de `extras` (coluna + texto), uma linha cada, lidas do mesmo jeito. Juntar em cards deixa todas as
-# colunas à vista sem um card para cada.
+# colunas à vista sem um card para cada. `lista` = card que tem um botão para exportar as ordens por trás
+# do número (hoje só o Cadastro divergente; a lista vem de outra view, ver ordens.py).
 CARDS = [
     dict(grupo='pagamento', col='VALOR_PAGO', sub='QTD_FATURAS_PAGAS', sub_rotulo='faturas pagas', icone='nota'),
     dict(grupo='pagamento', col='PCT_PAGO_NO_PRAZO', sub='VALOR_PAGO_NO_PRAZO', sub_rotulo='pagos no prazo',
@@ -229,7 +230,7 @@ CARDS = [
                  dict(col='PCT_ENERGIA_FATURADA_PAGAS_SEM_COMPENSACAO', rotulo='da energia faturada')]),
     dict(grupo='pendencias', col='VALOR_PENDENTE_DE_PAGAMENTO', icone='ampulheta'),
     dict(grupo='pendencias', col='QTD_FATURAS_NAO_CAPTURADAS', icone='inbox'),
-    dict(grupo='pendencias', col='QTD_FATURAS_CADASTRO_DIVERGENTE', icone='user-x'),
+    dict(grupo='pendencias', col='QTD_FATURAS_CADASTRO_DIVERGENTE', icone='user-x', lista='cadastro_divergente'),
     dict(grupo='base', col='QTD_UCS_ATIVAS', icone='ucs'),
     dict(grupo='base', col='PCT_FATURADO', sub='QTD_UCS_FATURADAS', sub_rotulo='UCs faturadas',
          icone='doc-check', medidor=True),
@@ -244,6 +245,7 @@ for _c in CARDS:
     _c.setdefault('sub_rotulo', None)
     _c.setdefault('medidor', False)
     _c.setdefault('extras', [])
+    _c.setdefault('lista', None)   # id da lista exportável por trás do card (botão ao lado do ⓘ), ver ordens.py
 
 
 def catalogo():

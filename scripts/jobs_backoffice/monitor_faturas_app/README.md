@@ -5,9 +5,11 @@ faturas da distribuidora (SIGMA), o faturamento e o recebimento das faturas Sere
 energia, as multas cobradas e a energia injetada. Feito com a Eli (backoffice) a partir do pedido de
 02/12/2026; mesmo padrão de app do [monitor de NFF](../monitor_nff_app/README.md).
 
-O insumo é uma view só, a `V_MONITOR_FATURAS` (modelo dbt `v_monitor_faturas`), já agregada em **uma
-linha por mês + distribuidora**. As regras de cada coluna estão no `COMMENT` da view e resumidas no
-catálogo de [`indicadores.py`](indicadores.py) (é o texto do ícone ⓘ de cada card).
+O insumo dos indicadores é uma view só, a `V_MONITOR_FATURAS` (modelo dbt `v_monitor_faturas`), já agregada
+em **uma linha por mês + distribuidora + tipo de pessoa**. As regras de cada coluna estão no `COMMENT` da
+view e resumidas no catálogo de [`indicadores.py`](indicadores.py) (é o texto do ícone ⓘ de cada card).
+A única leitura fora dela é a **lista de ordens do card Cadastro divergente** (botão de exportar), de uma
+segunda view, só no clique: ver [Decisões de projeto](#decisões-de-projeto).
 
 ## Rodar
 
@@ -36,7 +38,7 @@ cd scripts\jobs_backoffice\monitor_faturas_app
 
 | Tela | O que responde |
 |---|---|
-| **Visão geral** | Um card por indicador, em 5 grupos (pedido da Eli de 08/12/2026: Pagamento, Compensação, Pendências, Base e faturamento, Recebimento): valor do mês, variação contra o mês anterior e minilinha dos últimos 12 meses. Clicar no card abre a Evolução dele. O Excel leva um indicador por linha, com o mês anterior e a variação. **Copiar resumo** põe na área de transferência um texto para colar no Teams: um card por linha, com a variação e, com 2 ou mais distribuidoras no recorte, "as que mais pedem atenção" (menor % no prazo, maior pendente, mais não capturadas, mais cadastro divergente, menor base faturada). |
+| **Visão geral** | Um card por indicador, em 5 grupos (pedido da Eli de 08/12/2026: Pagamento, Compensação, Pendências, Base e faturamento, Recebimento): valor do mês, variação contra o mês anterior e minilinha dos últimos 12 meses. Clicar no card abre a Evolução dele. O card **Cadastro divergente** tem ainda um botão de baixar, ao lado do ⓘ, que exporta em Excel as ordens por trás do número (pedido da chefia do backoffice, 09/12/2026). O Excel da tela leva um indicador por linha, com o mês anterior e a variação. **Copiar resumo** põe na área de transferência um texto para colar no Teams: um card por linha, com a variação e, com 2 ou mais distribuidoras no recorte, "as que mais pedem atenção" (menor % no prazo, maior pendente, mais não capturadas, mais cadastro divergente, menor base faturada). |
 | **Por distribuidora** | O mês escolhido, uma linha por distribuidora + **Total**. Clicar numa linha abre a Visão geral dela. O Excel leva todas as colunas. |
 | **Evolução** | Um indicador mês a mês (12, 24 meses ou tudo), com tabela embaixo. Com uma distribuidora escolhida e indicador em %, mostra também a linha de todas as distribuidoras para comparar. |
 | **Detalhe** | Pedido da Eli (04/12/2026): os indicadores da Visão geral numa tabela, escolhendo **quais colunas** aparecem (lista agrupada como os cards, com busca, Todos, Principais e Limpar) e **quais linhas**: *Por distribuidora* (o mês + Total) ou *Mês a mês* (12, 24 meses ou tudo, da distribuidora escolhida ou de todas; sem total, porque somar meses contaria a mesma UC uma vez por mês). O Excel leva exatamente o que está na tela, na ordem da tela. |
@@ -58,8 +60,12 @@ privado e não guarda `localStorage`. Arquivo ausente ou corrompido = volta aos 
 ```
 main.py        → sobe a janela pywebview e injeta a Api como js_api
 api.py         → classe Api: cada método devolve {"ok", "data"|"error"}; guarda o CACHE da view
-fonte.py       → a única parte de rede: conecta e lê a view (scripts/sql/stg_monitor_faturas.sql)
+fonte.py       → a única parte de rede: conecta e lê a view (scripts/sql/stg_monitor_faturas.sql) e, só no
+                 clique do botão do card, a lista de ordens (scripts/sql/stg_monitor_faturas_cadastro_divergente.sql)
 indicadores.py → pandas puro: catálogo (colunas, grupos, cards) e as regras de junção. Testável sem Snowflake.
+ordens.py      → pandas puro: a lista de ordens do card Cadastro divergente (preparo, recorte pelas regras do
+                 card, conferência com o número do card e linhas do Excel)
+planilha.py    → grava o .xlsx das exportações (aba Dados, aba Info, colunas de data de verdade)
 resumo.py      → texto do "Copiar resumo", montado com as mesmas funções dos cards (texto e card não discordam)
 preferencias.py→ JSON das escolhas da tela no perfil do usuário (ler nunca falha)
 ui/            → HTML/CSS/JS sem framework, sem build, sem CDN (gráficos em SVG à mão)
@@ -150,7 +156,7 @@ Ordem paga **sem** `DATA_PAGAMENTO` ou sem `DATA_VENCIMENTO` não entra em nenhu
 |---|---|---|
 | `VALOR_PENDENTE_DE_PAGAMENTO` (Pendente de pagamento) | Soma do `VALOR_TOTAL` das ordens do SIGMA ainda a pagar: **todo status exceto** a lista *pendente de pagamento* abaixo. | soma |
 | `QTD_FATURAS_NAO_CAPTURADAS` (Faturas não capturadas) | Ordens com status `emissão em atraso` ou `aguardando fatura`: a fatura da distribuidora ainda não foi capturada, então a Serena não consegue pagar nem faturar. **Só quantidade**, porque esses status não têm valor. Inclui as ordens de meses futuros que o SIGMA já cria como `aguardando fatura`. | soma |
-| `QTD_FATURAS_CADASTRO_DIVERGENTE` (Cadastro divergente) | Ordens com status `cadastro divergente`: não serão pagas até o cadastro ser corrigido. | soma |
+| `QTD_FATURAS_CADASTRO_DIVERGENTE` (Cadastro divergente) | Ordens com status `cadastro divergente`: não serão pagas até o cadastro ser corrigido. O botão do card exporta essas ordens (mês, distribuidoras e PF/PJ da tela). | soma |
 
 ### Compensação de energia nas faturas pagas
 
@@ -305,6 +311,19 @@ de um jeito (`indicadores.agregar`):
   (contraste WCAG e ΔE OKLab com simulação de daltonismo) contra o fundo do card `#2B2B2B`. O Coral
   Escuro oficial (`#D23532`) tem contraste 2,9 no fundo escuro e reprova como texto, então a variação
   "piorou" usa `#FF6B5E` (5,1). Detalhes no topo do `styles.css`.
+- **Lista de ordens do Cadastro divergente: segunda view, só no clique.** O número do card continua vindo
+  da `V_MONITOR_FATURAS` (agregada, sem as ordens). Para exportar as ordens, o botão do card lê a
+  `V_MONITOR_FATURAS_CADASTRO_DIVERGENTE` (dbt `v_monitor_faturas_cadastro_divergente`, uma linha por ordem,
+  ~270 no total), **só no 1º clique**; fica em cache até o **Atualizar**. Abrir o app não a lê, e, se ela falhar
+  (sem acesso, fora do ar), só o botão dá erro: cards, telas e os outros Excel seguem de pé. A lista **não
+  traz o nome do titular** nem quem aprovou ou cancelou a ordem (decisão de 09/12/2026; a view de origem
+  limita o acesso por causa desses campos). As regras de recorte são as do card (`indicadores._recorte`):
+  `NAO IDENTIFICADO` só aparece em "Todos". **Conferência**: a cada exportação o app compara as ordens do
+  recorte com o número do card; se diferem, avisa na tela e na aba `Info` e manda clicar em Atualizar (a
+  regra do status mora nas duas views de propósito, e o invariante `LISTA_DIFERE_DO_CARD` do dbt as mantém
+  iguais). O arquivo sai com o vencimento mais antigo no topo e a data como data de verdade, e traz as duas
+  UCs: a do SIGMA (para achar a ordem lá) e a consolidada (numeração do Fattureweb, outro número na maioria
+  das ordens).
 - **O export leva uma aba `Info`**: quando a base foi consultada, a fonte, o recorte e a regra dos
   totais. Quem recebe o arquivo precisa conseguir conferir de onde saiu cada número. Os valores vão
   crus (sem "mi"/"mil", com centavos), o cabeçalho traz a unidade e a 1ª linha/coluna ficam
@@ -319,6 +338,7 @@ de um jeito (`indicadores.agregar`):
   da UC, ~R$ 0,42/kWh em nov/2026, energia compensada ou faturada?) e a **energia não faturada**, em kWh e
   em p.p. (custo de disponibilidade de 30/50/100 kWh por tipo de ligação? p.p. sobre a injetada?). Os dois
   precisam de coluna na view (suíte do dbt antes) e de card aqui.
-- **Promoção**: o app novo pede o grão por tipo e colunas que só existem em `RETAIL_DEV` até a view ser
-  promovida. Promover a view **primeiro** e só então pôr o app em uso; antes disso, ele aponta para PROD
-  e falha com "invalid identifier". Para testar antes, troque o `FROM` do `.sql` para `RETAIL_DEV`.
+- **Promoção**: as duas views estão em `RETAIL_PROD` e foram validadas lá em 09/12/2026 (o grão por tipo e
+  as colunas novas; a lista de ordens, que fecha com o card em todo mês e recorte). Para testar uma mudança
+  de view antes de promovê-la, troque o `FROM` do `.sql` correspondente para `RETAIL_DEV` e volte antes
+  de commitar; sem a view em PROD o app falha com "invalid identifier" (a lista, só no botão).

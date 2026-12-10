@@ -619,20 +619,19 @@ log de verdade e suja o KPI 1.
 
 Aba nova (10/12/2026), hoje com um contrato: **SUNO / UFV Itabira (CON-2025-59-GD)**. O botão
 **Validar** lê a `RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO` (dbt, `retail-backoffice`) e mostra, por
-mês de geração, o aluguel que a fórmula do Anexo II daria contra o que foi lançado no contas a pagar do
-Oracle. Clicar numa linha abre a conta do mês passo a passo (tarifa → fator → aluguel fixo → parcela de
-performance → CUSD → O&M → devido → pago → diferença).
+mês, o aluguel devido (como na planilha de conferência do backoffice) contra o que foi lançado no contas a pagar
+do Oracle. Clicar numa linha abre a conta do mês passo a passo (reajuste → aluguel fixo → parcela de
+performance → CUSD → O&M → fórmula → piso → devido → pago → diferença).
 
 - **O app não calcula nada.** A conta vive no dbt; `contratos.py` só lê, resume por status e devolve.
   Mudou a regra? Muda no dbt.
 - **Parâmetros do contrato: entrada manual, não existe cadastro no Snowflake** (busca de 10/12/2026:
-  só há contratos de venda de energia). Os números (aluguel fixo base, tarifa base, meta, antecipação,
+  só há contratos de venda de energia). Os números (aluguel fixo base, piso, meta,
   tolerâncias) estão digitados no dbt, em `stg_02_contrato_parametros`, e a aba os mostra num painel
   ("Parâmetros do contrato usados na conta"), marcando o que é do contrato e o que é premissa da
   validação (O&M zero, tolerâncias, janela do rateio). O painel vem de `PARAMETROS` no `contratos.py`,
   um **espelho** do dbt: contrato que muda exige atualizar os dois. Para não passar despercebido, o app
-  recupera da própria view o aluguel base e a tarifa base (`ALUGUEL_FIXO ÷ FATOR_REAJUSTE` e
-  `TARIFA ÷ FATOR_REAJUSTE`) e mostra um aviso se divergirem do painel.
+  recupera da própria view o aluguel base (`ALUGUEL_FIXO ÷ FATOR_REAJUSTE`) e mostra um aviso se divergir do painel.
 - **Nome amigável:** o número do contrato (CON-2025-59-GD) não diz nada para quem abre a aba, então cada
   contrato tem um `nome` em `PARAMETROS` ("SUNO · UFV Itabira") que aparece no seletor, na linha de info,
   no título do painel e no export, sempre junto do número. O `locador` rotula a coluna do valor pago
@@ -645,8 +644,7 @@ performance → CUSD → O&M → devido → pago → diferença).
   aba avisa que não há parâmetros cadastrados. Limites: a fórmula do Anexo II é a mesma para todos, e o
   contas a pagar é somado por fornecedor (dois contratos do mesmo locador somariam as mesmas faturas).
 - **Só lê quando clica em Validar** — abrir a aba não consulta o banco.
-- **Status:** `OK` (até 5% de diferença), `Atenção` (5–15%), `Divergente` (> 15%), `Antecipação` (6
-  primeiros meses, fora da comparação), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura
+- **Status:** `OK` (até 5% de diferença), `Atenção` (5–15%), `Divergente` (> 15%), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura
   no AP` / `Sem dado` (ainda não dá para comparar). Totais e % do card "Avaliados" somam só os meses
   OK/Atenção/Divergente.
 - **Conferido contra o PDF assinado do contrato (10/12/2026):** aluguel fixo, tarifa base, meta, fórmula,
@@ -660,23 +658,34 @@ performance → CUSD → O&M → devido → pago → diferença).
   <nome>", ao lado dos parâmetros, para o status não ser lido como mais do que é. No SUNO/Itabira: a base é
   a energia *compensada*, não a *compensada e paga* (não há fonte do pago por UC, então a inadimplência
   não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do pagamento, então só o
-  valor é validado, não o prazo; a antecipação fica fora. O painel abre sozinho se houver aviso de
+  valor é validado, não o prazo. O painel abre sozinho se houver aviso de
   parâmetros desatualizados. Se a view passar a ter alguma dessas fontes, atualize `PARAMETROS` e esta lista.
 - **Leitura sem margem para engano (10/12/2026):** a legenda "Como ler" fica acima da tabela (devido = fórmula, pago = contas
   a pagar, diferença = pago − devido, positivo = pagou a mais; só a compensada entra na conta, a injetada é referência).
-  Mês que não entra na comparação (antecipação, aguardando compensação, sem fatura) mostra traço (—) com o motivo no
+  Mês que não entra na comparação (aguardando compensação, sem fatura) mostra traço (—) com o motivo no
   tooltip, em vez de um devido ou uma diferença que induziria a erro; o devido some só quando a compensada está incompleta.
   A conta do mês tem a coluna "De onde vem" (o CUSD aponta para o Total Fatura da aba Faturas - Usinas) e uma "prova real"
   só com soma e subtração, em cima dos números da própria view. A linha do pago lista cada fatura do contas a pagar
   (número, data de criação e valor) para buscar no Oracle; vem das colunas `FATURAS_AP_NUMEROS/_CRIACAO/_VALORES` da view
   (listas alinhadas, separadas por "; "). São opcionais no app: as colunas são lidas pelo nome, e com a view do PROD ainda
   sem elas a tela funciona e só não lista as faturas. O export ganha a coluna "Nº das faturas no AP".
-- **Mês do contrato (10/12/2026):** o mês da tabela é a competência do contrato, a mesma da planilha de conferência do
-  backoffice, e não o mês de referência da fatura da distribuidora: a linha set/26 da view aparece como **ago/26** (coluna
-  `MES_CONTRATO`, que é `MES_GERACAO` − 1; `linha_de` troca o mês mostrado quando a coluna existe, e sem ela a leitura
-  segue como antes). O CUSD é o "Total Fatura" da aba Faturas - Usinas na linha do mesmo mês (coluna Mês Geração), e a
-  antecipação "até dez/2025" também conta nesse mês. Tarifa, compensada e pago não mudaram. O export traz "Mês do
-  contrato (competência)". Exige promover antes a view do dbt.
+- **Alinhado à planilha de conferência do backoffice (10/12/2026, aba Faturas.Prov, "fonte da verdade"):** a view foi
+  refeita para reproduzir a planilha, que bate com o AP ao centavo (exceto jul/26, R$ 492, e set/26, R$ 0,70).
+  - **Mês:** o mês mostrado é o "mês referência" da planilha (`MES_CONTRATO` = `MES_GERACAO` + 1), um mês depois da
+    fatura da distribuidora ("mês fatura" = `MES_GERACAO`). `linha_de` troca o mês mostrado quando a coluna existe; sem
+    ela a leitura segue como antes. O CUSD é o "Total Fatura" da aba Faturas - Usinas na linha do `MES_GERACAO` (a do
+    mês anterior ao mostrado: ago/26 usa o CUSD de jul/26). A correção anterior do dia, que deslocava o mês para o lado
+    errado, foi desfeita.
+  - **Conta:** fixo = base × reajuste digitado (1,0522 em ago e set/2026); fórmula = fixo + parcela − CUSD − O&M; piso =
+    fixo × 30% − CUSD − O&M; **devido = o maior dos dois**. A tarifa compensável deixou de entrar (a planilha não a usa)
+    e a antecipação deixou de ser janela própria: o piso vale em todos os meses (nos 3 primeiros a fórmula dava negativo
+    e o pago foi o piso). A conta do mês mostra fórmula, piso e devido (`ALUGUEL_FORMULA` e `PAGAMENTO_MINIMO`, colunas
+    opcionais) e o export traz as duas colunas novas.
+  - **AP:** a competência de cada fatura é o mês anterior ao da criação (a descrição trocou de convenção em jun/26); uma
+    fatura lançada fora do mês fica fixada à mão no `stg_03` (observação "mês fixado à mão").
+  - **Em aberto:** a energia compensada. A planilha usa números digitados (de uma fonte que não temos) 10 a 55 MWh acima
+    do PNL em vários meses; é a principal origem das divergências que sobram.
+  Exige promover antes a view do dbt.
 - **Andamento do Validar (10/12/2026):** a leitura não bloqueia mais a tela numa bolinha. `contratos_validar_iniciar`
   dispara a consulta em segundo plano (`execute_async` do conector, numa thread), `contratos_validar_status` devolve o
   andamento (a tela pergunta a cada 1 s, sem consultar o banco) e `contratos_validar_cancelar` cancela a consulta no

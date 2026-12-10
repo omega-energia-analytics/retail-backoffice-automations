@@ -1165,6 +1165,7 @@ const ctStatus = s => CT_STATUS[s] || { rotulo: s || '—', cls: 'status-ct-neut
 const CT_OBS = {
   MAIS_DE_UMA_FATURA_AP: 'mais de uma fatura no AP',
   MES_AP_PELA_DATA_DE_CRIACAO: 'mês do AP pela data de criação',
+  MES_AP_AJUSTADO_A_MAO: 'fatura do AP lançada fora do mês esperado (mês fixado à mão)',
   INJETADA_ABAIXO_DE_50PCT_DA_META: 'injetada abaixo de 50% da meta',
   SEM_COMPENSACAO_NO_PNL: 'sem compensação no PNL',
   SALDO_DA_USINA_INCONSISTENTE: 'saldo da usina inconsistente'
@@ -1180,7 +1181,6 @@ const CT_FILTROS = [
   { key: 'atencao',     label: 'Atenção',                pred: l => l.STATUS_VALIDACAO === 'ATENCAO' },
   { key: 'divergentes', label: 'Divergentes',            pred: l => l.STATUS_VALIDACAO === 'DIVERGENTE' },
   { key: 'pendentes',   label: 'Aguardando / sem fatura', pred: l => CT_PENDENTES.includes(l.STATUS_VALIDACAO) },
-  { key: 'antecipacao', label: 'Antecipação',            pred: l => l.STATUS_VALIDACAO === 'ANTECIPACAO' },
   { key: 'obs',         label: 'Com observação',         pred: l => !!l.OBSERVACOES }
 ];
 
@@ -1265,9 +1265,7 @@ function ctRenderCards() {
       ajuda: 'Diferença acima de 15% do devido, para mais ou para menos. Veja a conta do mês e as observações.' },
     { label: 'Aguardando / sem fatura', icone: 'ampulheta', tom: 'aviso', value: pend, chip: 'pendentes',
       sub: `${n('AGUARDANDO_COMPENSACAO')} compensação · ${n('AGUARDANDO_PAGAMENTO')} pagamento · ${n('SEM_FATURA_AP')} sem fatura · ${n('SEM_DADO')} sem dado`,
-      ajuda: 'Meses que ainda não dá para comparar: faturas dos consorciados ainda chegando, aluguel ainda não lançado, mês sem fatura no AP ou sem dado de origem.' },
-    { label: 'Antecipação', icone: 'relogio', value: n('ANTECIPACAO'), chip: 'antecipacao',
-      ajuda: 'Meses cobertos pela antecipação dos 6 primeiros meses (cláusula 2.13): o pago não segue a fórmula e fica fora da comparação.' }
+      ajuda: 'Meses que ainda não dá para comparar: faturas dos consorciados ainda chegando, aluguel ainda não lançado, mês sem fatura no AP ou sem dado de origem.' }
   ];
   el.innerHTML = cards.map(c => tileHTML({ ...c, attrs: `data-ct-chip="${c.chip}"`, dica: 'Filtrar a lista' })).join('');
   el.querySelectorAll('.tile').forEach(card => {
@@ -1317,6 +1315,8 @@ function ctRenderConta() {
   const usina = c && c.acronimo ? c.acronimo : 'da usina';
   const loc = esc(ctLocador());
   const mes = esc(ctMes(l.MES_GERACAO));
+  const mesFat = esc(ctMes(l.MES_FATURA_DISTRIBUIDORA || l.MES_GERACAO));
+  const temPiso = l.ALUGUEL_FORMULA != null && l.PAGAMENTO_MINIMO != null;
   const lin = (rotulo, valor, fonte = '', cls = '') =>
     `<tr class="${cls}"><td>${rotulo}</td><td class="ct-num">${valor}</td><td class="ct-fonte">${fonte}</td></tr>`;
   const compMwh = ctMWh(l.COMPENSADA_KWH);
@@ -1325,14 +1325,20 @@ function ctRenderConta() {
     ? `<p class="ct-nota">Este mês não entra na comparação: ${esc(CT_SEM_COMPARACAO[l.STATUS_VALIDACAO])}</p>` : '';
   const fat = ctFaturasAp(l);
   const fonteAp = fat.length
-    ? `Contas a pagar (Oracle), fatura${fat.length > 1 ? 's' : ''} com "Mês ref. ${mes}" na descrição, menos o cancelado. ` +
+    ? `Contas a pagar (Oracle), fatura${fat.length > 1 ? 's' : ''} do aluguel de ${mes} (lançada${fat.length > 1 ? 's' : ''} no mês seguinte), menos o cancelado. ` +
       `Para conferir, busque o número no Oracle:<br>` +
       fat.map(f => `<strong>${esc(f.numero)}</strong> · criada em ${esc(f.criada)} · ${ctBrl(f.valor)}`).join('<br>')
-    : `Contas a pagar (Oracle): faturas do ${loc} com "Mês ref. ${mes}" na descrição, menos o cancelado`;
+    : `Contas a pagar (Oracle): faturas do ${loc} do aluguel de ${mes} (lançadas no mês seguinte, pela data de criação), menos o cancelado`;
   const prova = ctDevidoValido(l)
     ? `<div class="ct-prova"><strong>Prova real, só com soma e subtração:</strong><br>` +
-      `devido = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
-      `${ctBrl(l.CUSD_FATURA_USINA)} − ${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)}</strong>` +
+      (temPiso
+        ? `fórmula = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
+          `${ctBrl(l.CUSD_FATURA_USINA)} − ${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.ALUGUEL_FORMULA)}</strong><br>` +
+          `piso = fixo × 30% − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} × 30% − ${ctBrl(l.CUSD_FATURA_USINA)} − ` +
+          `${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.PAGAMENTO_MINIMO)}</strong><br>` +
+          `devido = o maior dos dois = <strong>${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)}</strong>`
+        : `devido = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
+          `${ctBrl(l.CUSD_FATURA_USINA)} − ${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)}</strong>`) +
       (ctComparado(l)
         ? `<br>diferença = pago − devido = ${ctBrl(l.PAGO_SUNO)} − ${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)} = ` +
           `<strong>${ctBrl(l.DIFERENCA_RS)}</strong> (${ctPct(l.DIFERENCA_PCT)})`
@@ -1344,30 +1350,37 @@ function ctRenderConta() {
     `(${l.N_UCS_COMPENSANDO ?? 0} de ${l.N_UCS_RATEIO ?? 0} UCs do rateio). ` +
     `A injetada (${ctMWh(l.INJETADA_KWH)} MWh) é só referência: não entra na conta.</p>` +
     `<table><thead><tr><th>Item</th><th class="ct-num">Valor</th><th>De onde vem / como se chega</th></tr></thead><tbody>` +
-    lin('Tarifa compensável do mês (R$/MWh)', ctNum(l.TARIFA_COMPENSAVEL_MWH, 2),
-        'Tabela de tarifas da distribuidora vigente no mês: (TE + TUSD) ÷ (1 − ICMS), sem PIS/COFINS') +
-    lin('Fator de reajuste', ctNum(l.FATOR_REAJUSTE, 4), 'Tarifa do mês ÷ tarifa base do contrato') +
-    lin('Aluguel fixo do mês', ctBrl(l.ALUGUEL_FIXO), 'Aluguel fixo base do contrato × fator de reajuste') +
+    lin('Reajuste do aluguel fixo (fator)', ctNum(l.FATOR_REAJUSTE, 4),
+        'Como na planilha de conferência do backoffice: 1 = sem reajuste; 1,0522 (+5,22%) em ago e set/2026. Não é a tarifa do mês') +
+    lin('Aluguel fixo do mês', ctBrl(l.ALUGUEL_FIXO), 'Aluguel fixo base do contrato × reajuste') +
     lin('(+) Parcela de performance', ctBrl(l.PARCELA_PERFORMANCE),
         `Aluguel fixo × (compensada ÷ meta do contrato − 100%). Compensada = ${compMwh} MWh; negativa quando fica abaixo da meta`) +
     lin('(−) CUSD', ctBrl(l.CUSD_FATURA_USINA),
-        `Fatura da distribuidora da usina ${esc(usina)}: é o "Total Fatura" da aba Faturas - Usinas, na linha cujo "Mês Geração" é ${mes}`) +
+        `Fatura da distribuidora da usina ${esc(usina)}: é o "Total Fatura" da aba Faturas - Usinas, na linha cujo "Mês Geração" é ${mesFat} (o mês anterior ao de referência)`) +
     lin('(−) O&M', ctBrl(l.OEM_MENSAL), 'Entra como R$ 0: o contrato não traz o valor e não há fonte de dados') +
-    lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
-        'Fixo + parcela − CUSD − O&M (Anexo II do contrato)', 'ct-total') +
+    (temPiso
+      ? lin('Aluguel pela fórmula', ctBrl(l.ALUGUEL_FORMULA), 'Fixo + parcela − CUSD − O&M (Anexo II do contrato)') +
+        lin('Piso do aluguel', ctBrl(l.PAGAMENTO_MINIMO),
+            '30% do aluguel fixo − CUSD − O&M: o mínimo que a planilha de conferência do backoffice paga, mesmo com a fórmula baixa') +
+        lin('= Aluguel devido', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
+            'O maior entre a fórmula e o piso' + (l.PAGAMENTO_MINIMO > l.ALUGUEL_FORMULA ? ' (neste mês vale o piso)' : ''), 'ct-total')
+      : lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
+            'Fixo + parcela − CUSD − O&M (Anexo II do contrato)', 'ct-total')) +
     lin(`Pago ao ${loc}${faturas}`, ctBrl(l.PAGO_SUNO),
         fonteAp) +
     lin('Diferença (pago − devido)', `${ctBrl(l.DIFERENCA_RS)} (${ctPct(l.DIFERENCA_PCT)})`,
-        'Positivo = pagou a mais que a fórmula; negativo = pagou a menos', 'ct-total') +
+        'Positivo = pagou a mais que o devido; negativo = pagou a menos', 'ct-total') +
     lin('Energia que o valor pago pressupõe (MWh)', ctNum(l.ENERGIA_IMPLICITA_MWH, 1),
         'Quantos MWh compensados a fórmula precisaria para chegar ao valor pago; compare com a compensada acima') +
     lin('Referência: devido se a base fosse a energia injetada', ctBrl(l.ALUGUEL_DEVIDO_INJETADA),
         'Não é a regra do contrato; serve só para ver o efeito de usar a injetada em vez da compensada') +
+    lin('Referência: tarifa compensável do mês (R$/MWh)', ctNum(l.TARIFA_COMPENSAVEL_MWH, 2),
+        '(TE + TUSD) ÷ (1 − ICMS), sem PIS/COFINS. Não entra no aluguel: a planilha de conferência não a usa') +
     lin('Referência: receita faturada aos consorciados com compensação', ctBrl(l.FATURADO_COM_COMPENSACAO),
         'Informativo, não entra na conta') +
     `</tbody></table>` + fora + prova +
     (l.OBSERVACOES ? `<p class="ct-nota">⚠ ${esc(ctObsTexto(l.OBSERVACOES))}</p>` : '') +
-    `<p class="ct-nota">Os números do contrato (aluguel fixo base, tarifa base, meta) estão no painel ` +
+    `<p class="ct-nota">Os números do contrato (aluguel fixo base, piso, meta) estão no painel ` +
     `"Parâmetros e limites do contrato", logo acima da tabela.</p></div>`;
 }
 
@@ -1425,13 +1438,13 @@ function ctRenderTudo() {
   const contrato = ctContratoAtual();
   const nome = contrato ? `${contrato.nome} (contrato ${contrato.id}) · ` : '';
   document.getElementById('ct-leitura').innerHTML = `<div class="ct-leitura">` +
-    `<p><strong>Como ler.</strong> <strong>Devido</strong> é o que a fórmula do contrato manda pagar; ` +
+    `<p><strong>Como ler.</strong> <strong>Devido</strong> é o que a fórmula do contrato manda pagar, respeitado o piso de 30% do aluguel fixo; ` +
     `<strong>Pago</strong> é o que saiu no contas a pagar; <strong>Pago − devido</strong> positivo quer dizer que ` +
     `se pagou a mais que a fórmula.</p>` +
-    `<p><strong>Mês</strong> é a competência do contrato, a mesma da planilha de conferência. O CUSD é o da linha ` +
-    `do mesmo mês na aba Faturas - Usinas (coluna "Mês Geração").</p>` +
+    `<p><strong>Mês</strong> é o "mês referência" da planilha de conferência do backoffice, um mês depois da fatura da ` +
+    `distribuidora da usina. O CUSD é o da fatura do mês anterior (aba Faturas - Usinas, coluna "Mês Geração").</p>` +
     `<p>Só a energia <strong>compensada</strong> entra na conta; a injetada é referência. Mês com traço (—) está fora ` +
-    `da comparação (antecipação ou ainda aguardando faturas): passe o mouse para ver o motivo. ` +
+    `da comparação (ainda aguardando faturas ou sem dado): passe o mouse para ver o motivo. ` +
     `Clique numa linha para ver a conta e de onde vem cada número.</p></div>`;
   info.textContent = `${nome}Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
     `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.` +
@@ -1606,11 +1619,13 @@ function exportarContratos() {
     'UCs no rateio': l.N_UCS_RATEIO,
     'UCs compensando': l.N_UCS_COMPENSANDO,
     'Tarifa compensável (R$/MWh)': l.TARIFA_COMPENSAVEL_MWH,
-    'Fator de reajuste': l.FATOR_REAJUSTE,
+    'Reajuste do aluguel fixo (fator)': l.FATOR_REAJUSTE,
     'Aluguel fixo (R$)': l.ALUGUEL_FIXO,
     'Parcela de performance (R$)': l.PARCELA_PERFORMANCE,
     'CUSD (R$)': l.CUSD_FATURA_USINA,
     'O&M (R$)': l.OEM_MENSAL,
+    'Aluguel pela fórmula (R$)': l.ALUGUEL_FORMULA,
+    'Piso do aluguel (R$)': l.PAGAMENTO_MINIMO,
     'Aluguel devido (R$)': l.ALUGUEL_DEVIDO_COMPENSADA,
     'Aluguel devido sobre a injetada (R$)': l.ALUGUEL_DEVIDO_INJETADA,
     [`Pago ao ${ctLocador()} (R$)`]: l.PAGO_SUNO,

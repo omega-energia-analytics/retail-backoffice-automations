@@ -42,23 +42,24 @@ def _nota(texto):
 
 def _exemplo(p):
     """Conta de um mês ILUSTRATIVO, com números redondos, usando os parâmetros do contrato. Não é um mês real."""
-    base, tbase, meta = p["aluguel_fixo_base"], p["tarifa_base_mwh"], p["meta_mwh"]
-    tarifa, compensada, cusd, oem = 1101.57, 170.0, 45000.0, 0.0
-    fator = tarifa / tbase
-    fixo = base * fator
+    base, meta = p["aluguel_fixo_base"], p["meta_mwh"]
+    compensada, cusd, oem, piso_pct = 170.0, 45000.0, 0.0, 0.30
+    fixo = base
     desempenho = compensada / meta
     parcela = fixo * (desempenho - 1)
-    devido = fixo + parcela - cusd - oem
+    formula = fixo + parcela - cusd - oem
+    piso = fixo * piso_pct - cusd - oem
+    devido = max(formula, piso)
     return [
-        ["Tarifa compensável do mês", f"R$ {_br(tarifa)} por MWh"],
-        ["Fator de reajuste", f"{_br(tarifa)} ÷ {_br(tbase)} = {_br(fator, 4)}"],
-        ["Aluguel fixo do mês", f"R$ {_br(base)} × {_br(fator, 4)} = R$ {_br(fixo)}"],
+        ["Aluguel fixo do mês", f"R$ {_br(base)} (sem reajuste neste exemplo)"],
         ["Energia compensada no mês", f"{_br(compensada, 0)} MWh, contra a meta de {_br(meta, 0)} MWh"],
         ["Desempenho", f"{_br(compensada, 0)} ÷ {_br(meta, 0)} = {_br(desempenho * 100, 1)}%"],
         ["Parcela de performance", f"R$ {_br(fixo)} × ({_br(desempenho * 100, 1)}% − 100%) = {_rs(parcela)}"],
         ["CUSD (exemplo)", f"R$ {_br(cusd)}"],
         ["O&M (como na validação)", f"R$ {_br(oem)}"],
-        ["Aluguel devido", f"R$ {_br(fixo)} {'−' if parcela < 0 else '+'} R$ {_br(abs(parcela))} − R$ {_br(cusd)} − R$ {_br(oem)} = {_rs(devido)}"],
+        ["Aluguel pela fórmula", f"R$ {_br(fixo)} {'−' if parcela < 0 else '+'} R$ {_br(abs(parcela))} − R$ {_br(cusd)} − R$ {_br(oem)} = {_rs(formula)}"],
+        ["Piso do aluguel", f"R$ {_br(fixo)} × {_br(piso_pct * 100, 0)}% − R$ {_br(cusd)} − R$ {_br(oem)} = {_rs(piso)}"],
+        ["Aluguel devido", f"o maior entre a fórmula e o piso = {_rs(devido)}"],
     ]
 
 
@@ -104,16 +105,17 @@ def _secoes_con_2025_59_gd():
         ]},
         {"id": "calculo", "titulo": "O cálculo do aluguel (Anexo II)", "aberta": True, "blocos": [
             {"t": "formula", "linhas": [
-                ["Tarifa compensável", "o contrato diz \"tarifa B3 compensável\"; a validação usa (TE + TUSD) ÷ (1 − ICMS), sem PIS/COFINS"],
-                ["Fator de reajuste", f"Tarifa compensável do mês ÷ {_br(p['tarifa_base_mwh'])}"],
-                ["Aluguel fixo", f"R$ {_br(p['aluguel_fixo_base'])} × Fator de reajuste"],
+                ["Aluguel fixo", f"R$ {_br(p['aluguel_fixo_base'])} × reajuste do mês (1; 1,0522 em ago e set/2026). O contrato "
+                                 "reajusta pela tarifa compensável; a validação segue a planilha do backoffice, que digita o reajuste"],
                 ["Desempenho", f"Energia real (P_real) ÷ Performance alvo (P_alvo = {_br(p['meta_mwh'], 0)} MWh)"],
                 ["Parcela de performance", "Aluguel fixo × (Desempenho − 100%)"],
-                ["Aluguel devido", "Aluguel fixo + Parcela de performance − CUSD  (− O&M, cl. 3.1 ix)"],
+                ["Aluguel pela fórmula", "Aluguel fixo + Parcela de performance − CUSD  (− O&M, cl. 3.1 ix)"],
+                ["Piso do aluguel", "Aluguel fixo × 30% − CUSD  (− O&M): o mínimo que a planilha do backoffice paga"],
+                ["Aluguel devido", "o maior entre o Aluguel pela fórmula e o Piso"],
             ]},
-            _p("Na prática, Aluguel devido = Aluguel fixo × Desempenho − CUSD − O&M: acima da meta o aluguel passa do fixo, "
-               "abaixo cai proporcionalmente. A P_real é a energia efetivamente compensada nas faturas dos consorciados no "
-               "mês de competência (Anexo II, 1.1.2)."),
+            _p("Na prática, a fórmula dá Aluguel fixo × Desempenho − CUSD − O&M: acima da meta o aluguel passa do fixo, "
+               "abaixo cai proporcionalmente, e nunca fica abaixo do piso. A P_real é a energia efetivamente compensada nas "
+               "faturas dos consorciados no mês de competência (Anexo II, 1.1.2)."),
             {"t": "ul", "itens": [
                 ["Resultado negativo (cl. 2.4.2).", "Se a performance for tão baixa que a conta dê valor negativo, o aluguel do mês é reduzido pelo locador."],
                 ["Primeiro e último mês (cl. 2.5).", "A parcela fixa e a de performance são calculadas pro rata die."],
@@ -154,29 +156,28 @@ def _secoes_con_2025_59_gd():
         {"id": "fontes", "titulo": "De onde vêm os números na validação", "aberta": False, "blocos": [
             {"t": "tabela", "colunas": ["O que", "De onde vem", "Observação"], "linhas": [
                 ["Energia injetada e CUSD", "usinas_geracao (a mesma base do monitor NFF)",
-                 "CUSD = total da fatura da distribuidora da usina no mês"],
+                 "CUSD = total da fatura da distribuidora da usina, do mês anterior ao mês do contrato"],
                 ["Tarifa compensável", "v_tarifas_simplificadas (TE e TUSD da ANEEL)",
-                 "ICMS estimado pela moda das faturas; sem PIS/COFINS"],
+                 "Só referência: não entra no aluguel (a planilha do backoffice não a usa)"],
                 ["UCs dos consorciados", "v_hist_rateio",
                  "União dos rateios dos últimos 3 meses, porque o rateio de um mês pode vir parcial"],
                 ["Energia compensada", "v_pnl_gd (fattureweb_saldos)",
                  "Por UC, na fatura do mês seguinte ao da geração"],
                 ["Valor pago", "DW_AP_INVOICE_CF (contas a pagar, Oracle)",
-                 "Faturas do fornecedor somadas por mês de referência, lido da descrição da fatura"],
+                 "Faturas do fornecedor somadas por mês de competência: o mês anterior ao da criação da fatura"],
                 ["Parâmetros do contrato", "stg_02_contrato_parametros (dbt)", "Digitados à mão do contrato"],
                 ["A conta e o status", "view V_VALIDACAO_CONTRATO", "O app só lê e mostra; não calcula"],
             ]},
         ]},
         {"id": "status", "titulo": "Como ler o status de cada mês", "aberta": False, "blocos": [
             {"t": "tabela", "colunas": ["Status", "Significa"], "linhas": [
-                ["OK", "O pago ficou a até 5% do que a fórmula manda pagar."],
+                ["OK", "O pago ficou a até 5% do devido (o maior entre a fórmula e o piso)."],
                 ["Atenção", "Diferença entre 5% e 15%."],
                 ["Divergente", "Diferença acima de 15%, para mais ou para menos."],
-                ["Antecipação", "Meses cobertos pela antecipação dos 6 primeiros meses: o pago não segue a fórmula e fica fora da comparação."],
                 ["Aguardando compensação", "As faturas dos consorciados que compensam o mês ainda estão chegando; comparar agora daria divergência falsa."],
                 ["Aguardando pagamento", "O aluguel do mês ainda não foi lançado no contas a pagar (ele entra no mês seguinte)."],
                 ["Sem fatura no AP", "O mês já devia ter sido lançado e não há fatura."],
-                ["Sem dado", "Falta tarifa, CUSD ou compensação para calcular o devido."],
+                ["Sem dado", "Falta CUSD ou compensação para calcular o devido."],
             ]},
             _nota("O status compara o pago com a fórmula, com as premissas da aba Contratos. Diferença não é prova de erro no pagamento: é um ponto para conferir."),
         ]},
@@ -188,17 +189,17 @@ def _secoes_con_2025_59_gd():
         ]},
         {"id": "glossario", "titulo": "Glossário", "aberta": False, "blocos": [
             {"t": "tabela", "colunas": ["Termo", "O que é"], "linhas": [
-                ["Aluguel fixo", "Parte fixa do Valor de Locação: R$ 233.431,42 reajustado pelo Fator."],
+                ["Aluguel fixo", "Parte fixa do Valor de Locação: R$ 233.431,42, com o reajuste digitado na planilha de conferência."],
+                ["Piso do aluguel", "30% do aluguel fixo menos o CUSD: o menor valor que se paga no mês, mesmo com a performance baixa."],
                 ["Parcela de performance", "Parte que sobe ou desce conforme a energia compensada em relação à meta."],
                 ["Performance alvo (meta)", "368 MWh por mês, da projeção PVSyst P95 (Anexo I)."],
                 ["Energia injetada", "O que a usina colocou na rede no mês."],
                 ["Energia compensada", "O que a distribuidora abateu nas faturas das UCs dos consorciados."],
-                ["Mês do contrato", "Competência do aluguel, a mesma da planilha de conferência do backoffice. O CUSD do mês é o "
-                                    "\"Total Fatura\" da linha do mesmo mês (coluna Mês Geração) da aba Faturas - Usinas. "
-                                    "Tarifa, compensada e pago são os mesmos de antes: só o rótulo do mês andou um mês para trás, "
-                                    "para bater com a planilha."],
+                ["Mês do contrato", "O \"mês referência\" da planilha de conferência do backoffice: um mês depois da fatura da "
+                                    "distribuidora da usina. O CUSD do mês é o \"Total Fatura\" da linha do mês anterior (coluna "
+                                    "Mês Geração) da aba Faturas - Usinas: ago/26 usa o CUSD de jul/26."],
                 ["CUSD", "Termo da fórmula, sem definição no contrato; na validação, a fatura da distribuidora da usina."],
-                ["Tarifa compensável", "TE + TUSD com ICMS, sem PIS/COFINS: o que o contrato chama de tarifa B3."],
+                ["Tarifa compensável", "TE + TUSD com ICMS, sem PIS/COFINS: o que o contrato chama de tarifa B3. Só referência na validação."],
                 ["Rateio", "Lista de UCs dos consorciados e a fatia dos créditos de cada uma, enviada à distribuidora."],
                 ["UC", "Unidade consumidora (o ponto de consumo de cada consorciado)."],
                 ["SCEE", "Sistema de Compensação de Energia Elétrica (REN 1.000/2021 e Lei 14.300/2022)."],

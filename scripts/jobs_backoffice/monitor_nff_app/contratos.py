@@ -32,7 +32,9 @@ COLUNAS = [
 # dbt vem antes do app), a leitura segue e elas ficam vazias; as de COLUNAS continuam obrigatórias.
 # MES_CONTRATO também é opcional: é o mês da competência do contrato (o da planilha de conferência), MES_GERACAO - 1
 # mês. Quando a view o traz, ele vira o mês mostrado (ver linha_de); sem ele, o mês segue o MES_GERACAO de antes.
-COLUNAS_OPCIONAIS = ["FATURAS_AP_NUMEROS", "FATURAS_AP_CRIACAO", "FATURAS_AP_VALORES", "MES_CONTRATO"]
+# ALUGUEL_FORMULA e PAGAMENTO_MINIMO abrem a conta do mês em fórmula e piso (o devido é o maior dos dois).
+COLUNAS_OPCIONAIS = ["FATURAS_AP_NUMEROS", "FATURAS_AP_CRIACAO", "FATURAS_AP_VALORES", "MES_CONTRATO",
+                     "ALUGUEL_FORMULA", "PAGAMENTO_MINIMO"]
 
 # Um contrato por validação (o escolhido no seletor). %s = CONTRATO_ID, via bind do conector.
 # SELECT * porque as colunas são lidas pelo NOME (ver linha_de), não pela posição.
@@ -69,13 +71,17 @@ PARAMETROS = {
         # Conferido contra o PDF assinado do contrato em 10/12/2026 (cláusulas citadas abaixo).
         "entra": [
             ("Energia compensada",
-             "nas faturas dos consorciados, no mês seguinte ao da geração (Anexo II, 2.4). As UCs são as dos "
-             "rateios dos últimos 3 meses."),
-            ("Tarifa compensável e CUSD",
-             "tarifa da distribuidora no mês (TE + TUSD, com ICMS) e a fatura da distribuidora da usina. O contrato "
-             "só escreve \"CUSD\" na fórmula, sem definir: usamos a fatura da distribuidora da usina."),
+             "nas faturas dos consorciados, no mês de referência (um mês depois da fatura da usina; Anexo II, 2.4). "
+             "As UCs são as dos rateios dos últimos 3 meses."),
+            ("CUSD",
+             "a fatura da distribuidora da usina, a do mês anterior ao de referência (a mesma coluna CUSD da planilha "
+             "de conferência). O contrato só escreve \"CUSD\" na fórmula, sem definir: usamos essa fatura."),
+            ("Piso do aluguel",
+             "30% do aluguel fixo menos o CUSD (aba Dados da planilha de conferência do backoffice). O devido é o "
+             "maior entre a fórmula e o piso: nos 3 primeiros meses a fórmula dava negativo e o pago foi o piso."),
             ("Valor pago",
-             "as faturas de arrendamento do locador lançadas no contas a pagar (Oracle)."),
+             "as faturas de arrendamento do locador lançadas no contas a pagar (Oracle), no mês seguinte ao de "
+             "referência: a competência é o mês anterior ao da criação da fatura."),
         ],
         "nao_entra": [
             ("Energia paga pelos consorciados.",
@@ -90,16 +96,21 @@ PARAMETROS = {
              "O contas a pagar não traz a data, só se está paga. O prazo do contrato (dia 30 do mês seguinte, "
              "cl. 2.8) não é validado, só o valor."),
             ("Antecipação (cl. 2.13).",
-             "Os 6 primeiros meses ficam fora da comparação. O saldo da antecipação, que o contrato manda descontar "
-             "a partir do 7º mês, não é modelado, e o \"montante mínimo\" não está definido no texto."),
+             "Não há janela própria: o piso de 30% vale em todos os meses, como na planilha de conferência. O saldo "
+             "da antecipação, que o contrato manda descontar a partir do 7º mês, não é modelado."),
+            ("Energia compensada da planilha.",
+             "A planilha de conferência usa uma energia compensada digitada à mão, de uma fonte que não temos, e "
+             "ela passa de 10 a 55 MWh da do PNL em vários meses (jan/26: 229,5 contra 174,1). É a principal "
+             "origem das divergências: falta saber de onde ela vem."),
             ("Meta após 12 meses.",
              "O Anexo I permite ajustar a tabela de performance alvo por acordo depois de 12 meses. Usamos 368 MWh "
              "em todos os meses: se houve ajuste, o cálculo a partir de jul/26 pode estar desatualizado."),
             ("Compensação de performance entre meses (cl. 2.4.1).",
              "A diferença de performance de um mês pode ser usada nos seguintes. Não é modelado."),
-            ("Tarifa de assinatura.",
-             "O contrato diz que 1.056,97 era a tarifa compensável na assinatura; a nossa série dá cerca de 0,9% "
-             "menos para o mesmo período. Efeito pequeno, a conferir."),
+            ("Reajuste pela tarifa.",
+             "O Anexo II reajusta o aluguel fixo pela tarifa compensável, mas a planilha de conferência, que "
+             "reproduz o pago ao centavo, usa o valor base com reajustes digitados (+5,22% em ago e set/2026, e "
+             "de volta ao base em out/2026). Seguimos a planilha; a tarifa do mês fica só como referência."),
         ],
         "nota": "O status diz se o valor pago bate com a fórmula com essas premissas. Diferença não é prova de "
                 "erro no pagamento: é um ponto para conferir.",
@@ -110,14 +121,14 @@ PARAMETROS = {
             ("Contrato", "CON-2025-59-GD, locação da UFV Itabira (MG-SUN-01)", "contrato"),
             ("Locador", "SUNO Energias Limpas FII", "contrato"),
             ("Início", "01/07/2025", "contrato"),
-            ("Aluguel fixo base", "R$ 233.431,42 por mês, na tarifa base (cl. 2.2 e Anexo II)", "contrato"),
-            ("Tarifa base", "R$ 1.056,97 por MWh, a tarifa B3 compensável na assinatura (Anexo II); o fator de "
-                            "reajuste é a tarifa do mês ÷ esta", "contrato"),
+            ("Aluguel fixo base", "R$ 233.431,42 por mês (cl. 2.2 e Anexo II); reajuste digitado na planilha: "
+                                  "+5,22% em ago e set/2026", "contrato"),
             ("Meta de geração", "368 MWh por mês, em todos os meses (Anexo I, PVSyst P95); a parcela de "
                                 "performance mede a compensada contra ela", "contrato"),
-            ("Antecipação", "até dez/2025: a cl. 2.13 dá até 30% do aluguel fixo nos 6 primeiros meses e manda "
-                            "descontar o saldo a partir do 7º; aqui os 6 meses contam de 01/07/2025 e ficam fora "
-                            "da comparação", "contrato"),
+            ("Piso do aluguel", "30% do aluguel fixo menos o CUSD, em todos os meses (planilha de conferência); o "
+                                "devido é o maior entre a fórmula e o piso", "validação"),
+            ("Mês do contrato", "o \"mês referência\" da planilha de conferência: um mês depois da fatura da usina "
+                                "(o CUSD de jul/26 é a linha de ago/26)", "validação"),
             ("Defasagem da compensação", "1 mês: a energia injetada em M aparece compensada nas faturas de M+1 "
                                          "(Anexo II, 2.4)", "contrato"),
             ("Prazo de pagamento", "dia 30 do mês seguinte à entrega dos créditos (cl. 2.8); não é validado", "contrato"),
@@ -149,21 +160,19 @@ def _br(v):
 
 
 def _conferir(cid, linhas):
-    """Avisos se o espelho de PARAMETROS não bate com a view (aluguel base e tarifa base são
-    recuperáveis das linhas: fixo ÷ fator e tarifa ÷ fator)."""
+    """Avisos se o espelho de PARAMETROS não bate com a view (o aluguel base é recuperável das linhas:
+    fixo ÷ fator)."""
     p = PARAMETROS.get(cid)
     if p is None:
         return ["Este contrato não tem parâmetros cadastrados no app (contratos.py): a tela não "
                 "mostra o que a conta usou."]
     avisos = []
-    amostra = next((l for l in linhas if l.get("FATOR_REAJUSTE") and l.get("ALUGUEL_FIXO") is not None
-                    and l.get("TARIFA_COMPENSAVEL_MWH") is not None), None)
+    amostra = next((l for l in linhas if l.get("FATOR_REAJUSTE") and l.get("ALUGUEL_FIXO") is not None), None)
     if amostra is None:
         return avisos
     fator = amostra["FATOR_REAJUSTE"]
     for rotulo, na_view, na_tela in (
         ("aluguel fixo base", amostra["ALUGUEL_FIXO"] / fator, p["aluguel_fixo_base"]),
-        ("tarifa base", amostra["TARIFA_COMPENSAVEL_MWH"] / fator, p["tarifa_base_mwh"]),
     ):
         if abs(na_view - na_tela) > TOLERANCIA_ESPELHO * na_tela:
             avisos.append(

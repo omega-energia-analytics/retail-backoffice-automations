@@ -649,6 +649,11 @@ performance → CUSD → O&M → devido → pago → diferença).
   primeiros meses, fora da comparação), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura
   no AP` / `Sem dado` (ainda não dá para comparar). Totais e % do card "Avaliados" somam só os meses
   OK/Atenção/Divergente.
+- **Conferido contra o PDF assinado do contrato (10/12/2026):** aluguel fixo, tarifa base, meta, fórmula,
+  início, defasagem e prazo de pagamento batem. Os textos do painel citam as cláusulas e listam o que o
+  contrato prevê e a validação não cobre: O&M (cl. 3.1 ix, valor fora do contrato), saldo da antecipação
+  (cl. 2.13), ajuste da meta após 12 meses (Anexo I), compensação de performance entre meses (cl. 2.4.1) e
+  o relatório mensal de pagamentos dos consorciados (Anexo II, 2.5), que seria a fonte da energia paga.
 - **Role necessária:** `RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO`. Sem ela o erro diz qual pedir.
 - **O que entra e o que não entra na conta é do contrato, não da tela:** fica em `PARAMETROS` (chaves
   `entra`, `nao_entra`, `nota`) e aparece dentro do painel recolhido "Parâmetros e limites do contrato

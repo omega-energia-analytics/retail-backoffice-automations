@@ -37,8 +37,8 @@ TIMEOUT_S = 300
 # Status que entram nos totais de "pago x devido": os que de fato compararam o pago com a fórmula.
 STATUS_AVALIADOS = ("OK", "ATENCAO", "DIVERGENTE")
 
-# Os limites da validação (energia paga, O&M, data do pagamento) ficam num bloco fixo na tela
-# (#ct-escopo, em ui/index.html), visível antes mesmo de validar. Mudou a view? Atualize lá.
+# Os limites da validação (energia paga, O&M, data do pagamento etc.) moram em PARAMETROS, por contrato
+# (chaves entra / nao_entra), e aparecem no painel recolhido da aba. Mudou a view? Atualize lá.
 
 
 # Parâmetros mostrados na tela, por contrato. É um ESPELHO do que está digitado no dbt, em
@@ -56,26 +56,40 @@ PARAMETROS = {
         # Escopo da conta DESTE contrato (o que entra e o que não entra), mostrado no painel de
         # parâmetros para o status não ser lido como mais do que é. Cada item: (destaque, texto).
         # Se a view passar a ter uma dessas fontes (energia paga, O&M, data do pagamento), atualize aqui.
+        # Conferido contra o PDF assinado do contrato em 10/12/2026 (cláusulas citadas abaixo).
         "entra": [
             ("Energia compensada",
-             "nas faturas dos consorciados, no mês seguinte ao da geração. As UCs são as dos rateios dos últimos 3 meses."),
+             "nas faturas dos consorciados, no mês seguinte ao da geração (Anexo II, 2.4). As UCs são as dos "
+             "rateios dos últimos 3 meses."),
             ("Tarifa compensável e CUSD",
-             "tarifa da distribuidora no mês (TE + TUSD, com ICMS) e a fatura da distribuidora da usina."),
+             "tarifa da distribuidora no mês (TE + TUSD, com ICMS) e a fatura da distribuidora da usina. O contrato "
+             "só escreve \"CUSD\" na fórmula, sem definir: usamos a fatura da distribuidora da usina."),
             ("Valor pago",
              "as faturas de arrendamento do locador lançadas no contas a pagar (Oracle)."),
         ],
         "nao_entra": [
             ("Energia paga pelos consorciados.",
-             "O contrato remunera a energia compensada e paga, mas não há fonte do pago por UC. Usa-se a compensada, "
-             "então a inadimplência não é descontada e o devido tende a ficar para cima."),
+             "O contrato remunera a energia compensada e paga (cl. 2.4 e 2.8), mas não há fonte do pago por UC. "
+             "Usa-se a compensada, então a inadimplência não é descontada e o devido tende a ficar para cima. "
+             "O Anexo II (2.5) prevê um relatório mensal de pagamentos dos consorciados: se ele for obtido, é a fonte."),
             ("O&M.",
-             "O contrato prevê o desconto, mas não achamos a fonte do valor. Entra como R$ 0, e o devido fica "
-             "acima do correto no valor do O&M."),
+             "A fórmula do Anexo II não tem O&M, mas a cláusula 3.1 (ix) manda descontar do locador o O&M que a "
+             "Locatária paga à empresa contratada. O valor não está no contrato: entra como R$ 0, e o devido fica "
+             "acima do correto."),
             ("Data do pagamento.",
-             "O contas a pagar não traz a data, só se está paga. O prazo do contrato (dia 30 do mês seguinte) "
-             "não é validado, só o valor."),
-            ("Antecipação",
-             "(6 primeiros meses) fica fora da comparação."),
+             "O contas a pagar não traz a data, só se está paga. O prazo do contrato (dia 30 do mês seguinte, "
+             "cl. 2.8) não é validado, só o valor."),
+            ("Antecipação (cl. 2.13).",
+             "Os 6 primeiros meses ficam fora da comparação. O saldo da antecipação, que o contrato manda descontar "
+             "a partir do 7º mês, não é modelado, e o \"montante mínimo\" não está definido no texto."),
+            ("Meta após 12 meses.",
+             "O Anexo I permite ajustar a tabela de performance alvo por acordo depois de 12 meses. Usamos 368 MWh "
+             "em todos os meses: se houve ajuste, o cálculo a partir de jul/26 pode estar desatualizado."),
+            ("Compensação de performance entre meses (cl. 2.4.1).",
+             "A diferença de performance de um mês pode ser usada nos seguintes. Não é modelado."),
+            ("Tarifa de assinatura.",
+             "O contrato diz que 1.056,97 era a tarifa compensável na assinatura; a nossa série dá cerca de 0,9% "
+             "menos para o mesmo período. Efeito pequeno, a conferir."),
         ],
         "nota": "O status diz se o valor pago bate com a fórmula com essas premissas. Diferença não é prova de "
                 "erro no pagamento: é um ponto para conferir.",
@@ -85,12 +99,18 @@ PARAMETROS = {
             ("Contrato", "CON-2025-59-GD, locação da UFV Itabira (MG-SUN-01)", "contrato"),
             ("Locador", "SUNO Energias Limpas FII", "contrato"),
             ("Início", "01/07/2025", "contrato"),
-            ("Aluguel fixo base", "R$ 233.431,42 por mês, na tarifa base", "contrato"),
-            ("Tarifa base", "R$ 1.056,97 por MWh (o fator de reajuste é a tarifa do mês ÷ esta)", "contrato"),
-            ("Meta de geração", "368 MWh por mês (a parcela de performance mede a compensada contra ela)", "contrato"),
-            ("Antecipação", "até dez/2025 (cláusula 2.13): fora da comparação", "contrato"),
-            ("Defasagem da compensação", "1 mês: a energia injetada em M aparece compensada nas faturas de M+1", "contrato"),
-            ("O&M", "R$ 0: o contrato desconta, mas não há fonte do valor", "validação"),
+            ("Aluguel fixo base", "R$ 233.431,42 por mês, na tarifa base (cl. 2.2 e Anexo II)", "contrato"),
+            ("Tarifa base", "R$ 1.056,97 por MWh, a tarifa B3 compensável na assinatura (Anexo II); o fator de "
+                            "reajuste é a tarifa do mês ÷ esta", "contrato"),
+            ("Meta de geração", "368 MWh por mês, em todos os meses (Anexo I, PVSyst P95); a parcela de "
+                                "performance mede a compensada contra ela", "contrato"),
+            ("Antecipação", "até dez/2025: a cl. 2.13 dá até 30% do aluguel fixo nos 6 primeiros meses e manda "
+                            "descontar o saldo a partir do 7º; aqui os 6 meses contam de 01/07/2025 e ficam fora "
+                            "da comparação", "contrato"),
+            ("Defasagem da compensação", "1 mês: a energia injetada em M aparece compensada nas faturas de M+1 "
+                                         "(Anexo II, 2.4)", "contrato"),
+            ("Prazo de pagamento", "dia 30 do mês seguinte à entrega dos créditos (cl. 2.8); não é validado", "contrato"),
+            ("O&M", "R$ 0: a cl. 3.1 (ix) prevê o desconto, mas o valor não está no contrato", "validação"),
             ("Tolerâncias do status", "OK até 5% de diferença; Atenção até 15%; acima disso, Divergente", "validação"),
             ("Janela do rateio", "UCs dos rateios dos últimos 3 meses", "validação"),
         ],

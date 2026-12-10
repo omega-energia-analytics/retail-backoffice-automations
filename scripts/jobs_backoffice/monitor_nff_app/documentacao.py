@@ -193,6 +193,10 @@ def _secoes_con_2025_59_gd():
                 ["Performance alvo (meta)", "368 MWh por mês, da projeção PVSyst P95 (Anexo I)."],
                 ["Energia injetada", "O que a usina colocou na rede no mês."],
                 ["Energia compensada", "O que a distribuidora abateu nas faturas das UCs dos consorciados."],
+                ["Mês do contrato", "Competência do aluguel, a mesma da planilha de conferência do backoffice. O CUSD do mês é o "
+                                    "\"Total Fatura\" da linha do mesmo mês (coluna Mês Geração) da aba Faturas - Usinas. "
+                                    "Tarifa, compensada e pago são os mesmos de antes: só o rótulo do mês andou um mês para trás, "
+                                    "para bater com a planilha."],
                 ["CUSD", "Termo da fórmula, sem definição no contrato; na validação, a fatura da distribuidora da usina."],
                 ["Tarifa compensável", "TE + TUSD com ICMS, sem PIS/COFINS: o que o contrato chama de tarifa B3."],
                 ["Rateio", "Lista de UCs dos consorciados e a fatia dos créditos de cada uma, enviada à distribuidora."],

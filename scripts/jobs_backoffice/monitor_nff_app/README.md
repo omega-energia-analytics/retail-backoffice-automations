@@ -671,6 +671,12 @@ performance → CUSD → O&M → devido → pago → diferença).
   (número, data de criação e valor) para buscar no Oracle; vem das colunas `FATURAS_AP_NUMEROS/_CRIACAO/_VALORES` da view
   (listas alinhadas, separadas por "; "). São opcionais no app: as colunas são lidas pelo nome, e com a view do PROD ainda
   sem elas a tela funciona e só não lista as faturas. O export ganha a coluna "Nº das faturas no AP".
+- **Mês do contrato (10/12/2026):** o mês da tabela é a competência do contrato, a mesma da planilha de conferência do
+  backoffice, e não o mês de referência da fatura da distribuidora: a linha set/26 da view aparece como **ago/26** (coluna
+  `MES_CONTRATO`, que é `MES_GERACAO` − 1; `linha_de` troca o mês mostrado quando a coluna existe, e sem ela a leitura
+  segue como antes). O CUSD é o "Total Fatura" da aba Faturas - Usinas na linha do mesmo mês (coluna Mês Geração), e a
+  antecipação "até dez/2025" também conta nesse mês. Tarifa, compensada e pago não mudaram. O export traz "Mês do
+  contrato (competência)". Exige promover antes a view do dbt.
 - **Andamento do Validar (10/12/2026):** a leitura não bloqueia mais a tela numa bolinha. `contratos_validar_iniciar`
   dispara a consulta em segundo plano (`execute_async` do conector, numa thread), `contratos_validar_status` devolve o
   andamento (a tela pergunta a cada 1 s, sem consultar o banco) e `contratos_validar_cancelar` cancela a consulta no

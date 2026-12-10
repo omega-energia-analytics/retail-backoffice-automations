@@ -1351,7 +1351,7 @@ function ctRenderConta() {
     lin('(+) Parcela de performance', ctBrl(l.PARCELA_PERFORMANCE),
         `Aluguel fixo × (compensada ÷ meta do contrato − 100%). Compensada = ${compMwh} MWh; negativa quando fica abaixo da meta`) +
     lin('(−) CUSD', ctBrl(l.CUSD_FATURA_USINA),
-        `Fatura da distribuidora da usina ${esc(usina)}: é o "Total Fatura" da aba Faturas - Usinas, na linha de ${mes}`) +
+        `Fatura da distribuidora da usina ${esc(usina)}: é o "Total Fatura" da aba Faturas - Usinas, na linha cujo "Mês Geração" é ${mes}`) +
     lin('(−) O&M', ctBrl(l.OEM_MENSAL), 'Entra como R$ 0: o contrato não traz o valor e não há fonte de dados') +
     lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
         'Fixo + parcela − CUSD − O&M (Anexo II do contrato)', 'ct-total') +
@@ -1428,6 +1428,8 @@ function ctRenderTudo() {
     `<p><strong>Como ler.</strong> <strong>Devido</strong> é o que a fórmula do contrato manda pagar; ` +
     `<strong>Pago</strong> é o que saiu no contas a pagar; <strong>Pago − devido</strong> positivo quer dizer que ` +
     `se pagou a mais que a fórmula.</p>` +
+    `<p><strong>Mês</strong> é a competência do contrato, a mesma da planilha de conferência. O CUSD é o da linha ` +
+    `do mesmo mês na aba Faturas - Usinas (coluna "Mês Geração").</p>` +
     `<p>Só a energia <strong>compensada</strong> entra na conta; a injetada é referência. Mês com traço (—) está fora ` +
     `da comparação (antecipação ou ainda aguardando faturas): passe o mouse para ver o motivo. ` +
     `Clique numa linha para ver a conta e de onde vem cada número.</p></div>`;
@@ -1598,7 +1600,7 @@ function exportarContratos() {
     'Contrato': (ctContratoAtual() || {}).nome || l.ACRONIMO,
     'Nº do contrato': l.CONTRATO_ID,
     'Usina': l.ACRONIMO,
-    'Mês de geração': ctMes(l.MES_GERACAO),
+    'Mês do contrato (competência)': ctMes(l.MES_GERACAO),
     'Injetada (kWh)': l.INJETADA_KWH,
     'Compensada (kWh)': l.COMPENSADA_KWH,
     'UCs no rateio': l.N_UCS_RATEIO,

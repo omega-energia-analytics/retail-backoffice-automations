@@ -12,6 +12,9 @@ Acesso: role RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO.
 """
 import datetime
 import decimal
+import threading
+import time
+import uuid
 from collections import Counter
 
 # Ordem e nomes da view (26 colunas). STATUS_VALIDACAO e OBSERVACOES são as que a tela mostra com mais destaque.
@@ -242,11 +245,28 @@ def montar(linhas, validado_em=None):
     }
 
 
+# Estados da consulta no Snowflake (nome do QueryStatus do conector) agrupados pelo que significam para quem espera.
+# "QUEUED_REPARING_WAREHOUSE" é como o conector escreve; a grafia certa fica junto por segurança.
+ESTADOS_FILA = {"QUEUED", "QUEUED_REPARING_WAREHOUSE", "QUEUED_REPAIRING_WAREHOUSE", "BLOCKED", "RESUMING_WAREHOUSE"}
+ESTADOS_EXECUCAO = {"RUNNING"}
+INTERVALO_S = 1.0  # de quanto em quanto tempo a consulta é perguntada
+
+
+class _Cancelado(Exception):
+    """A pessoa cancelou a leitura pelo botão."""
+
+
 class ContratosService:
-    """Lê a V_VALIDACAO_CONTRATO. A conexão é criada na 1ª validação e reaproveitada."""
+    """Lê a V_VALIDACAO_CONTRATO. A conexão é criada na 1ª validação e reaproveitada.
+
+    A tela usa iniciar/status/cancelar: a consulta roda em segundo plano e o andamento (conectando, fila do
+    warehouse, executando) fica visível, com o tempo de fila separado do de execução. `validar` é a leitura
+    direta, que bloqueia até acabar (scripts e testes)."""
 
     def __init__(self):
         self._conn = None
+        self._jobs = {}
+        self._trava = threading.Lock()
 
     def _conexao(self):
         if self._conn is None:
@@ -275,6 +295,113 @@ class ContratosService:
             self._resetar_conexao()
             raise RuntimeError(_mensagem_de_erro(e)) from e
         return montar([linha_de(r, nomes) for r in registros])
+
+    # --- leitura em segundo plano, com andamento visível ---
+
+    def iniciar(self, contrato_id):
+        """Começa a leitura em segundo plano e devolve o id para acompanhar. Uma leitura por vez: clicar de novo
+        no mesmo contrato devolve a que já está rodando."""
+        if contrato_id not in PARAMETROS:
+            raise ValueError(f"Contrato desconhecido: {contrato_id!r}. Escolha um da lista.")
+        with self._trava:
+            for j in self._jobs.values():
+                if j["fim"] is None:
+                    if j["contrato"] == contrato_id:
+                        return j["id"]
+                    raise ValueError("Já existe uma validação em andamento. Espere terminar ou cancele.")
+            job = {
+                "id": uuid.uuid4().hex[:12], "contrato": contrato_id, "inicio": time.monotonic(), "fim": None,
+                "etapa": "conectando", "estado": "", "fila_s": 0.0, "exec_s": 0.0, "query_id": None,
+                "cancelar": False, "resultado": None, "erro": None, "cancelado": False,
+            }
+            self._jobs[job["id"]] = job
+        threading.Thread(target=self._rodar, args=(job,), daemon=True, name="contratos-validar").start()
+        return job["id"]
+
+    def cancelar(self, job_id):
+        """Pede o cancelamento; quem cancela de fato é a própria leitura, no próximo intervalo."""
+        job = self._jobs.get(job_id)
+        if job is not None and job["fim"] is None:
+            job["cancelar"] = True
+        return {"cancelando": job is not None and job["fim"] is None}
+
+    def status(self, job_id):
+        """Andamento da leitura. Quando termina, devolve o resultado (ou o erro) uma única vez e esquece o job."""
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise ValueError("Esta validação não existe mais (o app foi reaberto?). Clique em Validar de novo.")
+        concluido = job["fim"] is not None
+        agora = job["fim"] if concluido else time.monotonic()
+        out = {
+            "concluido": concluido, "etapa": job["etapa"], "estado": job["estado"],
+            "segundos": round(agora - job["inicio"], 1),
+            "fila_s": round(job["fila_s"], 1), "exec_s": round(job["exec_s"], 1),
+            "cancelado": job["cancelado"], "erro": job["erro"], "data": job["resultado"],
+        }
+        if concluido:
+            with self._trava:
+                self._jobs.pop(job_id, None)
+        return out
+
+    def _cancelar_consulta(self, conn, qid):
+        try:
+            conn.cursor().execute("SELECT SYSTEM$CANCEL_QUERY(%s)", (qid,))
+        except Exception as e:  # noqa: BLE001 — a consulta pode já ter terminado
+            print(f"[contratos] cancelamento da consulta {qid}: {e}", flush=True)
+
+    def _rodar(self, job):
+        """Corpo da thread: executa de forma assíncrona e vai anotando em que estado a consulta está."""
+        try:
+            job["etapa"] = "conectando"
+            conn = self._conexao()
+            cur = conn.cursor()
+            job["etapa"] = "consultando"
+            cur.execute_async(SQL, (job["contrato"],))
+            qid = job["query_id"] = cur.sfqid
+            t0 = ultimo = time.monotonic()
+            while True:
+                if job["cancelar"]:
+                    self._cancelar_consulta(conn, qid)
+                    raise _Cancelado()
+                status = conn.get_query_status(qid)
+                job["estado"] = status.name
+                agora = time.monotonic()
+                if status.name in ESTADOS_FILA:
+                    job["fila_s"] += agora - ultimo
+                elif status.name in ESTADOS_EXECUCAO:
+                    job["exec_s"] += agora - ultimo
+                ultimo = agora
+                if not conn.is_still_running(status):
+                    break
+                if agora - t0 > TIMEOUT_S:
+                    self._cancelar_consulta(conn, qid)
+                    raise TimeoutError("timeout")
+                time.sleep(INTERVALO_S)
+            conn.get_query_status_throw_if_error(qid)
+            job["etapa"] = "lendo"
+            cur.get_results_from_sfqid(qid)
+            registros = cur.fetchall()
+            nomes = [d[0].upper() for d in cur.description]
+            job["etapa"] = "montando"
+            job["resultado"] = montar([linha_de(r, nomes) for r in registros])
+        except _Cancelado:
+            job["cancelado"] = True
+            job["erro"] = "Validação cancelada."
+        except TimeoutError:
+            fila, exe = round(job["fila_s"]), round(job["exec_s"])
+            causa = ("O warehouse estava ocupado: tente de novo mais tarde." if job["fila_s"] > job["exec_s"] else
+                     "A consulta em si ficou mais lenta que o normal (costuma levar uns 20 s): tente de novo e, se repetir, "
+                     "avise quem cuida da view.")
+            job["erro"] = (f"A leitura passou de {TIMEOUT_S} s e foi cancelada ({fila} s na fila do warehouse, "
+                           f"{exe} s executando). {causa}")
+            self._resetar_conexao()
+        except Exception as e:  # noqa: BLE001 — qualquer falha vira mensagem para a tela
+            self._resetar_conexao()
+            job["erro"] = _mensagem_de_erro(e) if not isinstance(e, RuntimeError) else str(e)
+            print(f"[contratos] ERRO na validação em segundo plano: {type(e).__name__}: {e}", flush=True)
+        finally:
+            job["etapa"] = "fim"
+            job["fim"] = time.monotonic()
 
 
 def listar():

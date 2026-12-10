@@ -1186,7 +1186,7 @@ const CT_FILTROS = [
 
 // lista/parametros: os contratos do seletor, vindos de api.contratos_listar (sem banco);
 // dados: o resultado do Validar, só do contrato selecionado.
-state.ct = { lista: [], parametros: {}, dados: null, contrato: null, filtro: 'all', filtradas: [], mesSel: null };
+state.ct = { lista: [], parametros: {}, dados: null, contrato: null, filtro: 'all', filtradas: [], mesSel: null, job: null, tempos: null };
 
 const ctNum = (v, casas = 1) => v == null ? '—' :
   Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
@@ -1432,7 +1432,8 @@ function ctRenderTudo() {
     `da comparação (antecipação ou ainda aguardando faturas): passe o mouse para ver o motivo. ` +
     `Clique numa linha para ver a conta e de onde vem cada número.</p></div>`;
   info.textContent = `${nome}Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
-    `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.`;
+    `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.` +
+    (state.ct.tempos ? ` Leitura em ${Math.round(state.ct.tempos.segundos)} s (fila do warehouse ${Math.round(state.ct.tempos.fila_s)} s · execução ${Math.round(state.ct.tempos.exec_s)} s).` : '');
   ctRenderCards();
   ctAplicarFiltros();
   ctRenderConta();
@@ -1457,12 +1458,109 @@ async function ctOnOpen() {
   ctRenderTudo();
 }
 
+// Andamento do Validar. A consulta roda em segundo plano no app e a tela pergunta como está a cada segundo, em vez
+// de ficar numa bolinha girando: dá para ver se é conexão, fila do warehouse (do Snowflake, não do app) ou o cálculo.
+const CT_ESTADOS_FILA = ['QUEUED', 'QUEUED_REPARING_WAREHOUSE', 'QUEUED_REPAIRING_WAREHOUSE', 'BLOCKED', 'RESUMING_WAREHOUSE'];
+const CT_ETAPAS = ['Conexão', 'Fila do warehouse', 'Cálculo no Snowflake', 'Resultado'];
+const CT_LIMITE_S = 300;  // o mesmo TIMEOUT_S do contratos.py
+
+// em qual das 4 etapas a leitura está agora
+function ctEtapaAtiva(st) {
+  if (st.etapa === 'conectando') return 0;
+  if (st.etapa === 'lendo' || st.etapa === 'montando' || st.etapa === 'fim') return 3;
+  return st.estado === 'RUNNING' ? 2 : 1;
+}
+
+// a frase que diz o que está acontecendo, com o motivo da espera
+function ctFrase(st) {
+  const fila = Math.round(st.fila_s), exe = Math.round(st.exec_s);
+  if (st.etapa === 'conectando') return 'Conectando ao Snowflake. A primeira leitura da sessão é a mais lenta, porque abre a conexão.';
+  if (st.etapa === 'lendo' || st.etapa === 'montando') return 'Cálculo pronto. Trazendo o resultado e montando o resumo.';
+  if (st.estado === 'RESUMING_WAREHOUSE') return 'Acordando o warehouse, que estava parado. Costuma levar alguns segundos.';
+  if (CT_ESTADOS_FILA.includes(st.estado))
+    return `Na fila do warehouse há ${fila} s. O Snowflake está sem capacidade livre: a consulta começa sozinha quando abrir vaga. ` +
+      'O app não travou, e esta espera não depende dele.';
+  if (st.estado === 'RUNNING')
+    return `Calculando no Snowflake há ${exe} s. A view refaz a conta de todos os meses a cada leitura e costuma levar de 15 a 20 s.` +
+      (exe > 45 ? ' Está demorando mais que o normal.' : '');
+  return 'Enviando a consulta ao Snowflake.';
+}
+
+function ctRenderProgresso(st, erro) {
+  const el = document.getElementById('ct-progresso');
+  if (!st) { el.hidden = true; el.innerHTML = ''; return; }
+  const ativa = erro ? -1 : ctEtapaAtiva(st);
+  const sufixo = i => {
+    if (i === 1) return st.fila_s >= 1 ? ` · ${Math.round(st.fila_s)} s` : (i < ativa ? ' · sem espera' : '');
+    if (i === 2 && st.exec_s >= 1) return ` · ${Math.round(st.exec_s)} s`;
+    return '';
+  };
+  const etapas = CT_ETAPAS.map((rotulo, i) =>
+    `<span class="ct-etapa${i < ativa ? ' feita' : (i === ativa ? ' ativa' : '')}"><span class="ct-ponto"></span>${esc(rotulo)}${sufixo(i)}</span>`
+  ).join('');
+  const frase = erro ? esc(erro) : esc(ctFrase(st));
+  const rodape = erro
+    ? `<span>Tempo até aqui: ${Math.round(st.segundos)} s (fila ${Math.round(st.fila_s)} s · execução ${Math.round(st.exec_s)} s)</span>`
+    : `<span>Tempo total: ${Math.round(st.segundos)} s (limite ${CT_LIMITE_S} s)</span>` +
+      '<button id="btn-ct-cancelar" class="secondary">Cancelar</button>';
+  el.className = 'ct-progresso' + (erro ? ' erro' : '');
+  el.innerHTML = `<div class="ct-etapas">${etapas}</div><p class="ct-frase">${frase}</p><p class="ct-rodape">${rodape}</p>`;
+  el.hidden = false;
+  const cancelar = document.getElementById('btn-ct-cancelar');
+  if (cancelar) cancelar.onclick = ctCancelar;
+}
+
+async function ctCancelar() {
+  if (!state.ct.job) return;
+  const b = document.getElementById('btn-ct-cancelar');
+  if (b) { b.disabled = true; b.textContent = 'Cancelando…'; }
+  try { await api().contratos_validar_cancelar(state.ct.job); } catch (e) { console.error('cancelar', e); }
+}
+
+// enquanto lê, o contrato não pode mudar e o Validar não pode ser clicado de novo
+function ctTravar(travado) {
+  document.getElementById('btn-ct-validar').disabled = travado;
+  document.getElementById('ct-contrato').disabled = travado;
+}
+
 async function ctValidar() {
   if (!state.ct.contrato) { toast('Escolha um contrato', 'error'); return; }
+  if (state.ct.job) return;
   const cid = state.ct.contrato;
-  const r = await call(() => api().contratos_validar(cid));
-  if (!r) return;
+  ctTravar(true);
+  let st = { etapa: 'conectando', estado: '', segundos: 0, fila_s: 0, exec_s: 0 };
+  ctRenderProgresso(st);
+  let falha = null;
+  try {
+    const ini = await api().contratos_validar_iniciar(cid);
+    if (!ini || !ini.ok) throw new Error(ini ? ini.error : 'sem resposta da API');
+    state.ct.job = ini.data.job_id;
+    for (;;) {
+      await new Promise(res => setTimeout(res, 1000));
+      const r = await api().contratos_validar_status(state.ct.job);
+      if (!r || !r.ok) throw new Error(r ? r.error : 'sem resposta da API');
+      st = r.data;
+      if (st.concluido) break;
+      ctRenderProgresso(st);
+    }
+  } catch (e) {
+    console.error('Validar', e);
+    falha = e.message;
+  } finally {
+    state.ct.job = null;
+    ctTravar(false);
+  }
+  if (falha || st.erro) {
+    if (st.cancelado) { ctRenderProgresso(null); toast('Validação cancelada', 'info'); return; }
+    const msg = falha || st.erro;
+    ctRenderProgresso(st, msg);
+    toast('Erro: ' + msg, 'error');
+    return;
+  }
+  ctRenderProgresso(null);
+  const r = st.data;
   state.ct.dados = r;
+  state.ct.tempos = { segundos: st.segundos, fila_s: st.fila_s, exec_s: st.exec_s };
   state.ct.filtro = 'all';
   state.ct.mesSel = null;
   document.getElementById('btn-export-ct').disabled = !r.linhas.length;
@@ -1474,6 +1572,8 @@ async function ctValidar() {
 function ctOnContrato() {
   state.ct.contrato = document.getElementById('ct-contrato').value || null;
   state.ct.dados = null;
+  state.ct.tempos = null;
+  ctRenderProgresso(null);
   state.ct.filtro = 'all';
   state.ct.mesSel = null;
   document.getElementById('btn-export-ct').disabled = true;

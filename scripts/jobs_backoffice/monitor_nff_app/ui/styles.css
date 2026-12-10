@@ -382,6 +382,20 @@ tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
 .ct-conta td.ct-fonte { color: var(--muted); font-size: 12px; padding-left: 18px; }
 .ct-conta .ct-prova { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .ct-conta .ct-prova strong { font-weight: 600; }
+/* andamento do Validar: etapas + frase do que está acontecendo (ctRenderProgresso) */
+.ct-progresso { margin: 10px 0 14px; padding: 12px 16px; border-radius: 10px; background: var(--panel); border-left: 3px solid var(--accent); }
+.ct-progresso[hidden] { display: none; }
+.ct-progresso.erro { border-left-color: var(--danger, var(--brand)); }
+.ct-etapas { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ct-etapa { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 999px; border: 1px solid var(--panel-2); color: var(--muted); font-size: 12px; }
+.ct-etapa.feita { color: var(--text-2); border-color: var(--accent); }
+.ct-etapa.ativa { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.ct-etapa .ct-ponto { width: 7px; height: 7px; border-radius: 50%; background: var(--panel-2); }
+.ct-etapa.feita .ct-ponto { background: var(--accent); }
+.ct-etapa.ativa .ct-ponto { background: var(--accent); animation: ct-pulso 1s ease-in-out infinite; }
+@keyframes ct-pulso { 50% { opacity: .25; } }
+.ct-progresso .ct-frase { margin: 0; font-size: 13px; line-height: 1.5; }
+.ct-progresso .ct-rodape { margin: 6px 0 0; display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
 .ct-leitura { margin: 6px 0 12px; padding: 10px 14px; border-left: 3px solid var(--muted); font-size: 13px; line-height: 1.5; }
 .ct-leitura p { margin: 0 0 4px; }
 .ct-leitura p:last-child { margin-bottom: 0; }

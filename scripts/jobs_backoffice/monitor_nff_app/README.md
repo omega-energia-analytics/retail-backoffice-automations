@@ -671,6 +671,15 @@ performance → CUSD → O&M → devido → pago → diferença).
   (número, data de criação e valor) para buscar no Oracle; vem das colunas `FATURAS_AP_NUMEROS/_CRIACAO/_VALORES` da view
   (listas alinhadas, separadas por "; "). São opcionais no app: as colunas são lidas pelo nome, e com a view do PROD ainda
   sem elas a tela funciona e só não lista as faturas. O export ganha a coluna "Nº das faturas no AP".
+- **Andamento do Validar (10/12/2026):** a leitura não bloqueia mais a tela numa bolinha. `contratos_validar_iniciar`
+  dispara a consulta em segundo plano (`execute_async` do conector, numa thread), `contratos_validar_status` devolve o
+  andamento (a tela pergunta a cada 1 s, sem consultar o banco) e `contratos_validar_cancelar` cancela a consulta no
+  Snowflake. O painel mostra 4 etapas (Conexão, Fila do warehouse, Cálculo no Snowflake, Resultado), os segundos de
+  fila e de execução separados, uma frase dizendo o que está acontecendo e o tempo total contra o limite de 300 s.
+  Fila (`QUEUED`, `RESUMING_WAREHOUSE`, `BLOCKED`) e execução (`RUNNING`) vêm do `QueryStatus` real do Snowflake, então a
+  tela distingue "warehouse sem vaga" de "view demorando". Terminada a leitura, a linha de informação traz o tempo
+  gasto (e quanto foi fila). Uma leitura por vez; o seletor e o Validar ficam travados enquanto roda. O `validar()`
+  síncrono continua existindo para scripts.
 - **"Atualizar" do topo e o auto-atualizar não fazem nada nesta aba** (só avisam): a leitura é sempre
   pelo botão Validar.
 

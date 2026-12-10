@@ -380,6 +380,29 @@ class Api:
             traceback.print_exc()
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
+    def contratos_validar_iniciar(self, contrato_id):
+        """Botão Validar: começa a leitura em segundo plano e devolve o id para acompanhar o andamento."""
+        try:
+            print(f"[api] contratos_validar_iniciar({contrato_id!r})", flush=True)
+            return {"ok": True, "data": {"job_id": self._contratos().iniciar(contrato_id)}}
+        except Exception as e:
+            print(f"[api] ERRO em contratos_validar_iniciar: {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar_status(self, job_id):
+        """Andamento da validação (etapa, estado no Snowflake, segundos de fila e de execução). Barato: não consulta o banco."""
+        try:
+            return {"ok": True, "data": self._contratos().status(job_id)}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar_cancelar(self, job_id):
+        """Botão Cancelar da validação em andamento."""
+        try:
+            return {"ok": True, "data": self._contratos().cancelar(job_id)}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
     # --- Documentações (como cada contrato funciona e como a conta é feita; conteúdo estático) ---
     def documentacao_listar(self):
         """Contratos do filtro da aba Documentações. Não toca no Snowflake."""

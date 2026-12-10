@@ -30,7 +30,7 @@ SQL = (
 )
 
 # A view recalcula a cada consulta (lê a V_PNL_GD, que é pesada): ~15-20 s com o warehouse livre.
-# A fila do warehouse conta no timeout; 180 s estourou com ele lotado (10/12/2026), então 300 s.
+# A fila do warehouse conta no timeout; 180 s estourou com o warehouse lotado (10/12/2026), então 300 s.
 TIMEOUT_S = 300
 
 # Status que entram nos totais de "pago x devido": os que de fato compararam o pago com a fórmula.
@@ -38,6 +38,68 @@ STATUS_AVALIADOS = ("OK", "ATENCAO", "DIVERGENTE")
 
 # Os limites da validação (energia paga, O&M, data do pagamento) ficam num bloco fixo na tela
 # (#ct-escopo, em ui/index.html), visível antes mesmo de validar. Mudou a view? Atualize lá.
+
+
+# Parâmetros mostrados na tela, por contrato. É um ESPELHO do que está digitado no dbt, em
+# stg_02_contrato_parametros (serena-analytics/retail-backoffice): não existe cadastro de contratos no
+# Snowflake (busca de 10/12/2026), então a entrada é manual de qualquer jeito. Mudou lá, mude aqui.
+# `de`: "contrato" = cláusula do contrato; "validação" = premissa nossa, que não vem do contrato.
+# aluguel_fixo_base / tarifa_base_mwh também servem à conferência contra a view (ver _conferir).
+PARAMETROS = {
+    "CON-2025-59-GD": {
+        # como a pessoa reconhece o contrato (o número sozinho não diz nada); aparece no seletor, na
+        # linha de info e no export. `locador` rotula a coluna do valor pago.
+        "nome": "SUNO · UFV Itabira",
+        "locador": "SUNO",
+        "aluguel_fixo_base": 233431.42,
+        "tarifa_base_mwh": 1056.97,
+        "itens": [
+            ("Contrato", "CON-2025-59-GD, locação da UFV Itabira (MG-SUN-01)", "contrato"),
+            ("Locador", "SUNO Energias Limpas FII", "contrato"),
+            ("Início", "01/07/2025", "contrato"),
+            ("Aluguel fixo base", "R$ 233.431,42 por mês, na tarifa base", "contrato"),
+            ("Tarifa base", "R$ 1.056,97 por MWh (o fator de reajuste é a tarifa do mês ÷ esta)", "contrato"),
+            ("Meta de geração", "368 MWh por mês (a parcela de performance mede a compensada contra ela)", "contrato"),
+            ("Antecipação", "até dez/2025 (cláusula 2.13): fora da comparação", "contrato"),
+            ("Defasagem da compensação", "1 mês: a energia injetada em M aparece compensada nas faturas de M+1", "contrato"),
+            ("O&M", "R$ 0: o contrato desconta, mas não há fonte do valor", "validação"),
+            ("Tolerâncias do status", "OK até 5% de diferença; Atenção até 15%; acima disso, Divergente", "validação"),
+            ("Janela do rateio", "UCs dos rateios dos últimos 3 meses", "validação"),
+        ],
+    },
+}
+
+TOLERANCIA_ESPELHO = 0.005  # 0,5%: acima disso o espelho da tela não bate com o que a view usou
+
+
+def _br(v):
+    """1234.5 -> '1.234,50'"""
+    return f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _conferir(cid, linhas):
+    """Avisos se o espelho de PARAMETROS não bate com a view (aluguel base e tarifa base são
+    recuperáveis das linhas: fixo ÷ fator e tarifa ÷ fator)."""
+    p = PARAMETROS.get(cid)
+    if p is None:
+        return ["Este contrato não tem parâmetros cadastrados no app (contratos.py): a tela não "
+                "mostra o que a conta usou."]
+    avisos = []
+    amostra = next((l for l in linhas if l.get("FATOR_REAJUSTE") and l.get("ALUGUEL_FIXO") is not None
+                    and l.get("TARIFA_COMPENSAVEL_MWH") is not None), None)
+    if amostra is None:
+        return avisos
+    fator = amostra["FATOR_REAJUSTE"]
+    for rotulo, na_view, na_tela in (
+        ("aluguel fixo base", amostra["ALUGUEL_FIXO"] / fator, p["aluguel_fixo_base"]),
+        ("tarifa base", amostra["TARIFA_COMPENSAVEL_MWH"] / fator, p["tarifa_base_mwh"]),
+    ):
+        if abs(na_view - na_tela) > TOLERANCIA_ESPELHO * na_tela:
+            avisos.append(
+                f"Os parâmetros desta tela estão desatualizados: a view usou {rotulo} "
+                f"{_br(na_view)} e a tela mostra {_br(na_tela)}. Atualize PARAMETROS no contratos.py."
+            )
+    return avisos
 
 
 def _valor(v):
@@ -83,13 +145,28 @@ def montar(linhas, validado_em=None):
     for l in linhas:
         cid = l["CONTRATO_ID"]
         if cid not in por_contrato:
-            ordem.append({"id": cid, "acronimo": l["ACRONIMO"]})
+            p = PARAMETROS.get(cid, {})
+            ordem.append({
+                "id": cid,
+                "acronimo": l["ACRONIMO"],
+                # sem cadastro em PARAMETROS, cai no acrônimo da usina (melhor que só o número)
+                "nome": p.get("nome") or l["ACRONIMO"] or cid,
+                "locador": p.get("locador"),
+            })
             por_contrato[cid] = []
         por_contrato[cid].append(l)
     return {
         "linhas": linhas,
         "contratos": ordem,
         "resumos": {cid: resumir(ls) for cid, ls in por_contrato.items()},
+        "parametros": {
+            cid: {
+                "itens": [{"rotulo": r, "valor": v, "de": d}
+                          for r, v, d in PARAMETROS.get(cid, {}).get("itens", [])],
+                "avisos": _conferir(cid, ls),
+            }
+            for cid, ls in por_contrato.items()
+        },
         "validado_em": validado_em or datetime.datetime.now().isoformat(timespec="seconds"),
     }
 

@@ -151,8 +151,9 @@
     <section id="view-contratos" class="view">
       <h1>Contratos — o aluguel pago bate com a fórmula do contrato?</h1>
       <div class="filters">
+        <!-- Lista os contratos que a view devolver (um, hoje); desabilitado até o primeiro Validar -->
         <label class="mes-label" for="ct-contrato">Contrato</label>
-        <select id="ct-contrato"><option value="">—</option></select>
+        <select id="ct-contrato" disabled><option value="">Clique em Validar</option></select>
         <button id="btn-ct-validar" class="primary" title="Lê a V_VALIDACAO_CONTRATO no Snowflake, que refaz a conta de cada mês e compara com o que foi lançado no contas a pagar. Não grava nada."><span class="ico" data-icone="check"></span>Validar</button>
         <button id="btn-export-ct" class="secondary" title="Exportar para Excel" disabled><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
       </div>
@@ -181,6 +182,8 @@
         </div>
         <p class="ct-escopo-nota">O status diz se o valor pago bate com a fórmula <strong>com essas premissas</strong>. Diferença não é prova de erro no pagamento: é um ponto para conferir.</p>
       </div>
+
+      <div id="ct-params"></div>
 
       <div class="tiles" id="ct-cards"></div>
       <div class="chips" id="ct-chips"></div>

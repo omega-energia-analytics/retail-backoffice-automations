@@ -1199,13 +1199,18 @@ function ctMes(iso) {
   return `${MESES_ABREV[Number(m) - 1]}/${a.slice(2)}`;
 }
 
+// o contrato selecionado ({id, acronimo, nome, locador}); nome é o que a pessoa reconhece ("SUNO · UFV Itabira")
+const ctContratoAtual = () => state.ct.dados
+  ? (state.ct.dados.contratos.find(c => c.id === state.ct.contrato) || null) : null;
+const ctLocador = () => { const c = ctContratoAtual(); return c && c.locador ? c.locador : 'locador'; };
+
 function ctCols() {
   return [
     { key: 'MES_GERACAO', label: 'Mês', render: v => ctMes(v) },
     { key: 'INJETADA_KWH', label: 'Injetada (MWh)', render: v => ctMWh(v) },
     { key: 'COMPENSADA_KWH', label: 'Compensada (MWh)', render: v => ctMWh(v) },
     { key: 'ALUGUEL_DEVIDO_COMPENSADA', label: 'Devido (R$)', render: v => ctBrl(v) },
-    { key: 'PAGO_SUNO', label: 'Pago ao SUNO (R$)',
+    { key: 'PAGO_SUNO', label: `Pago ao ${esc(ctLocador())} (R$)`,
       render: (v, l) => ctBrl(v) + (l.N_FATURAS_AP > 1
         ? ` <span class="qi-alerta" title="${l.N_FATURAS_AP} faturas no AP para o mês">×${l.N_FATURAS_AP}</span>` : '') },
     { key: 'DIFERENCA_RS', label: 'Diferença (R$)', render: v => ctBrl(v) },
@@ -1296,7 +1301,7 @@ function ctRenderConta() {
     lin('(−) CUSD (fatura da distribuidora da usina)', ctBrl(l.CUSD_FATURA_USINA)) +
     lin('(−) O&M', ctBrl(l.OEM_MENSAL)) +
     lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA), 'ct-total') +
-    lin(`Pago ao SUNO (contas a pagar${faturas})`, ctBrl(l.PAGO_SUNO)) +
+    lin(`Pago ao ${esc(ctLocador())} (contas a pagar${faturas})`, ctBrl(l.PAGO_SUNO)) +
     lin('Diferença (pago − devido)', `${ctBrl(l.DIFERENCA_RS)} (${ctPct(l.DIFERENCA_PCT)})`, 'ct-total') +
     lin('Energia que o valor pago pressupõe, MWh (compare com a compensada)', ctNum(l.ENERGIA_IMPLICITA_MWH, 1)) +
     lin('Para comparar: aluguel devido se a base fosse a energia injetada', ctBrl(l.ALUGUEL_DEVIDO_INJETADA)) +
@@ -1307,10 +1312,30 @@ function ctRenderConta() {
     `Os números do contrato (aluguel fixo base, tarifa base, meta) ficam no dbt, em stg_02_contrato_parametros.</p></div>`;
 }
 
+// Parâmetros do contrato que a conta usou (espelho do dbt, ver PARAMETROS em contratos.py).
+function ctRenderParams() {
+  const el = document.getElementById('ct-params');
+  const p = state.ct.dados && state.ct.dados.parametros[state.ct.contrato];
+  if (!p) { el.innerHTML = ''; return; }
+  const origem = { contrato: 'do contrato', 'validação': 'premissa da validação' };
+  const avisos = p.avisos.map(a => `<p class="ct-aviso">⚠ ${esc(a)}</p>`).join('');
+  const tabela = p.itens.length
+    ? `<table><tbody>${p.itens.map(i =>
+        `<tr><td>${esc(i.rotulo)}</td><td>${esc(i.valor)}</td><td class="ct-origem">${esc(origem[i.de] || i.de)}</td></tr>`
+      ).join('')}</tbody></table>` +
+      `<p class="ct-nota">Digitados à mão a partir do contrato (não há cadastro no Snowflake) no dbt, em ` +
+      `stg_02_contrato_parametros. Esta lista é um espelho: se o contrato mudar, atualize os dois.</p>`
+    : '';
+  const c = ctContratoAtual();
+  const titulo = c ? `Parâmetros do contrato ${esc(c.nome)} usados na conta` : 'Parâmetros do contrato usados na conta';
+  el.innerHTML = `<details class="ct-params" open><summary>${titulo}</summary>${avisos}${tabela}</details>`;
+}
+
 function ctRenderTudo() {
   const d = state.ct.dados;
   const info = document.getElementById('ct-info');
   const linhas = ctLinhasDoContrato();
+  ctRenderParams();
   if (!d || !linhas.length) {
     info.textContent = d ? 'A view não devolveu meses para este contrato.' :
       'Clique em Validar para refazer a conta do contrato e comparar com o que foi pago. A leitura leva alguns segundos.';
@@ -1322,7 +1347,9 @@ function ctRenderTudo() {
   }
   const quando = new Date(d.validado_em).toLocaleString('pt-BR', {
     day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
-  info.textContent = `Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
+  const contrato = d.contratos.find(c => c.id === state.ct.contrato);
+  const nome = d.contratos.length === 1 && contrato ? `${contrato.nome} (contrato ${contrato.id}) · ` : '';
+  info.textContent = `${nome}Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
     `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.`;
   ctRenderCards();
   ctAplicarFiltros();
@@ -1334,9 +1361,10 @@ async function ctValidar() {
   if (!r) return;
   state.ct.dados = r;
   const sel = document.getElementById('ct-contrato');
-  sel.innerHTML = r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.acronimo)}</option>`).join('');
+  sel.innerHTML = r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.nome)} (${esc(c.id)})</option>`).join('');
   if (!r.contratos.some(c => c.id === state.ct.contrato)) state.ct.contrato = r.contratos.length ? r.contratos[0].id : null;
   sel.value = state.ct.contrato || '';
+  sel.disabled = !r.contratos.length;
   state.ct.filtro = 'all';
   state.ct.mesSel = null;
   document.getElementById('btn-export-ct').disabled = !r.linhas.length;
@@ -1366,7 +1394,8 @@ function ctOnLinha(ev) {
 
 function exportarContratos() {
   const linhas = state.ct.filtradas.map(l => ({
-    'Contrato': l.CONTRATO_ID,
+    'Contrato': (ctContratoAtual() || {}).nome || l.ACRONIMO,
+    'Nº do contrato': l.CONTRATO_ID,
     'Usina': l.ACRONIMO,
     'Mês de geração': ctMes(l.MES_GERACAO),
     'Injetada (kWh)': l.INJETADA_KWH,
@@ -1381,7 +1410,7 @@ function exportarContratos() {
     'O&M (R$)': l.OEM_MENSAL,
     'Aluguel devido (R$)': l.ALUGUEL_DEVIDO_COMPENSADA,
     'Aluguel devido sobre a injetada (R$)': l.ALUGUEL_DEVIDO_INJETADA,
-    'Pago ao SUNO (R$)': l.PAGO_SUNO,
+    [`Pago ao ${ctLocador()} (R$)`]: l.PAGO_SUNO,
     'Faturas no AP': l.N_FATURAS_AP,
     'Diferença (R$)': l.DIFERENCA_RS,
     'Diferença (%)': l.DIFERENCA_PCT == null ? null : Math.round(l.DIFERENCA_PCT * 1000) / 10,
@@ -1393,7 +1422,7 @@ function exportarContratos() {
   const info = [
     ['Exportado em', new Date().toLocaleString('pt-BR')],
     ['Validado em', d ? new Date(d.validado_em).toLocaleString('pt-BR') : '—'],
-    ['Contrato', state.ct.contrato || '—'],
+    ['Contrato', ctContratoAtual() ? `${ctContratoAtual().nome} (${state.ct.contrato})` : '—'],
     ['Linhas exportadas', linhas.length],
     ['Linhas do contrato (sem filtro)', ctLinhasDoContrato().length],
     ['Base da conta', 'Energia compensada nas faturas dos consorciados (não desconta inadimplência); O&M zerado']

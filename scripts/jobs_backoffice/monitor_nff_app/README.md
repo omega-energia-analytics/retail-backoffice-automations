@@ -623,9 +623,25 @@ mês de geração, o aluguel que a fórmula do Anexo II daria contra o que foi l
 Oracle. Clicar numa linha abre a conta do mês passo a passo (tarifa → fator → aluguel fixo → parcela de
 performance → CUSD → O&M → devido → pago → diferença).
 
-- **O app não calcula nada.** Toda a conta e os números do contrato (aluguel fixo base, tarifa base,
-  meta, tolerâncias) vivem no dbt (`stg_02_contrato_parametros` e seguintes); `contratos.py` só lê,
-  resume por status e devolve. Mudou o contrato ou a regra? Muda no dbt, não aqui.
+- **O app não calcula nada.** A conta vive no dbt; `contratos.py` só lê, resume por status e devolve.
+  Mudou a regra? Muda no dbt.
+- **Parâmetros do contrato: entrada manual, não existe cadastro no Snowflake** (busca de 10/12/2026:
+  só há contratos de venda de energia). Os números (aluguel fixo base, tarifa base, meta, antecipação,
+  tolerâncias) estão digitados no dbt, em `stg_02_contrato_parametros`, e a aba os mostra num painel
+  ("Parâmetros do contrato usados na conta"), marcando o que é do contrato e o que é premissa da
+  validação (O&M zero, tolerâncias, janela do rateio). O painel vem de `PARAMETROS` no `contratos.py`,
+  um **espelho** do dbt: contrato que muda exige atualizar os dois. Para não passar despercebido, o app
+  recupera da própria view o aluguel base e a tarifa base (`ALUGUEL_FIXO ÷ FATOR_REAJUSTE` e
+  `TARIFA ÷ FATOR_REAJUSTE`) e mostra um aviso se divergirem do painel.
+- **Nome amigável:** o número do contrato (CON-2025-59-GD) não diz nada para quem abre a aba, então cada
+  contrato tem um `nome` em `PARAMETROS` ("SUNO · UFV Itabira") que aparece no seletor, na linha de info,
+  no título do painel e no export, sempre junto do número. O `locador` rotula a coluna do valor pago
+  ("Pago ao SUNO"). Sem cadastro, cai no acrônimo da usina.
+- **Mais de um contrato:** a view já suporta (cada passo liga pelo `CONTRATO_ID` e pelos parâmetros; basta
+  uma linha nova no `stg_02`). O seletor "Contrato" está sempre na tela e lista os que a view devolver
+  (um, hoje); fica desabilitado até o primeiro Validar. Contrato novo também precisa de uma entrada em `PARAMETROS`, senão a
+  aba avisa que não há parâmetros cadastrados. Limites: a fórmula do Anexo II é a mesma para todos, e o
+  contas a pagar é somado por fornecedor (dois contratos do mesmo locador somariam as mesmas faturas).
 - **Só lê quando clica em Validar** — abrir a aba não consulta o banco.
 - **Status:** `OK` (até 5% de diferença), `Atenção` (5–15%), `Divergente` (> 15%), `Antecipação` (6
   primeiros meses, fora da comparação), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura

@@ -387,3 +387,11 @@ tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
 .ct-escopo li { margin-bottom: 4px; }
 .ct-escopo .ct-escopo-nota { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; color: var(--text-2); }
 @media (max-width: 980px) { .ct-escopo { grid-template-columns: 1fr; } }
+
+/* Aba Contratos: parâmetros do contrato usados na conta */
+.ct-params { margin: 0 0 20px; padding: 12px 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.ct-params summary { cursor: pointer; font-weight: 600; }
+.ct-params table { width: 100%; max-width: 900px; margin-top: 8px; }
+.ct-params td.ct-origem { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ct-params .ct-aviso { color: var(--warn); font-weight: 600; margin: 8px 0 0; }
+.ct-params .ct-nota { color: var(--muted); font-size: 12px; margin: 8px 0 0; }

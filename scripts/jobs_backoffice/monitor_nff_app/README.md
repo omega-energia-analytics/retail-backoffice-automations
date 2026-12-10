@@ -662,6 +662,13 @@ performance → CUSD → O&M → devido → pago → diferença).
   não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do pagamento, então só o
   valor é validado, não o prazo; a antecipação fica fora. O painel abre sozinho se houver aviso de
   parâmetros desatualizados. Se a view passar a ter alguma dessas fontes, atualize `PARAMETROS` e esta lista.
+- **Leitura sem margem para engano (10/12/2026):** a legenda "Como ler" fica acima da tabela (devido = fórmula, pago = contas
+  a pagar, diferença = pago − devido, positivo = pagou a mais; só a compensada entra na conta, a injetada é referência).
+  Mês que não entra na comparação (antecipação, aguardando compensação, sem fatura) mostra traço (—) com o motivo no
+  tooltip, em vez de um devido ou uma diferença que induziria a erro; o devido some só quando a compensada está incompleta.
+  A conta do mês tem a coluna "De onde vem" (o CUSD aponta para o Total Fatura da aba Faturas - Usinas) e uma "prova real"
+  só com soma e subtração, em cima dos números da própria view. O número da fatura do contas a pagar ainda não está na
+  view: conferir o pago exige buscar no Oracle pela descrição "Mês ref."; se pedirem, é coluna nova no dbt.
 - **"Atualizar" do topo e o auto-atualizar não fazem nada nesta aba** (só avisam): a leitura é sempre
   pelo botão Validar.
 

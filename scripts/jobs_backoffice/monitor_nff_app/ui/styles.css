@@ -378,6 +378,13 @@ tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
 .ct-conta td.ct-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ct-conta tr.ct-total td { border-top: 1px solid var(--muted); font-weight: 600; }
 .ct-conta .ct-nota { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.ct-conta table { max-width: 980px; }
+.ct-conta td.ct-fonte { color: var(--muted); font-size: 12px; padding-left: 18px; }
+.ct-conta .ct-prova { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ct-conta .ct-prova strong { font-weight: 600; }
+.ct-leitura { margin: 6px 0 12px; padding: 10px 14px; border-left: 3px solid var(--muted); font-size: 13px; line-height: 1.5; }
+.ct-leitura p { margin: 0 0 4px; }
+.ct-leitura p:last-child { margin-bottom: 0; }
 
 /* Aba Contratos: escopo da validação (o que entra e o que não entra na conta), dentro do painel recolhido de parâmetros */
 .ct-escopo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--border); }

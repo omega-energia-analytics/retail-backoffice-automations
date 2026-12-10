@@ -1205,18 +1205,33 @@ function ctMes(iso) {
 const ctContratoAtual = () => state.ct.lista.find(c => c.id === state.ct.contrato) || null;
 const ctLocador = () => { const c = ctContratoAtual(); return c && c.locador ? c.locador : 'locador'; };
 
+// Por que um mês fica fora da comparação pago x devido (o número existe, mas induz a erro se lido solto).
+const CT_SEM_COMPARACAO = {
+  ANTECIPACAO: 'Antecipação (cláusula 2.13): o pago não segue a fórmula, o mês fica fora da comparação.',
+  AGUARDANDO_COMPENSACAO: 'As faturas dos consorciados ainda estão chegando: a energia compensada está incompleta.',
+  AGUARDANDO_PAGAMENTO: 'O aluguel do mês ainda não foi lançado no contas a pagar.',
+  SEM_FATURA_AP: 'Não há fatura do locador no contas a pagar para este mês.',
+  SEM_DADO: 'Falta dado de origem para calcular o mês.'
+};
+const ctComparado = l => CT_AVALIADOS.includes(l.STATUS_VALIDACAO);
+// só a compensada incompleta (ou a falta de dado) invalida o próprio devido; nos demais ele é a fórmula valendo
+const ctDevidoValido = l => !['AGUARDANDO_COMPENSACAO', 'SEM_DADO'].includes(l.STATUS_VALIDACAO);
+const ctTraco = l => `<span class="muted" title="${esc(CT_SEM_COMPARACAO[l.STATUS_VALIDACAO] || '')}">—</span>`;
+
 function ctCols() {
   return [
     { key: 'MES_GERACAO', label: 'Mês', render: v => ctMes(v) },
-    { key: 'INJETADA_KWH', label: 'Injetada (MWh)', render: v => ctMWh(v) },
-    { key: 'COMPENSADA_KWH', label: 'Compensada (MWh)', render: v => ctMWh(v) },
-    { key: 'ALUGUEL_DEVIDO_COMPENSADA', label: 'Devido (R$)', render: v => ctBrl(v) },
+    { key: 'INJETADA_KWH', label: 'Injetada (MWh, só referência)', render: v => ctMWh(v) },
+    { key: 'COMPENSADA_KWH', label: 'Compensada (MWh, base da conta)', render: v => ctMWh(v) },
+    { key: 'ALUGUEL_DEVIDO_COMPENSADA', label: 'Devido pela fórmula (R$)',
+      render: (v, l) => ctDevidoValido(l) ? ctBrl(v) : ctTraco(l) },
     { key: 'PAGO_SUNO', label: `Pago ao ${esc(ctLocador())} (R$)`,
       render: (v, l) => ctBrl(v) + (l.N_FATURAS_AP > 1
         ? ` <span class="qi-alerta" title="${l.N_FATURAS_AP} faturas no AP para o mês">×${l.N_FATURAS_AP}</span>` : '') },
-    { key: 'DIFERENCA_RS', label: 'Diferença (R$)', render: v => ctBrl(v) },
-    { key: 'DIFERENCA_PCT', label: 'Dif. %', render: v => ctPct(v) },
-    { key: 'ENERGIA_IMPLICITA_MWH', label: 'Energia implícita (MWh)', render: v => ctNum(v, 1) },
+    { key: 'DIFERENCA_RS', label: 'Pago − devido (R$)', render: (v, l) => ctComparado(l) ? ctBrl(v) : ctTraco(l) },
+    { key: 'DIFERENCA_PCT', label: 'Dif. %', render: (v, l) => ctComparado(l) ? ctPct(v) : ctTraco(l) },
+    { key: 'ENERGIA_IMPLICITA_MWH', label: 'Energia que o pago pressupõe (MWh)',
+      render: (v, l) => ctComparado(l) ? ctNum(v, 1) : ctTraco(l) },
     { key: 'STATUS_VALIDACAO', label: 'Status',
       render: v => `<span class="status ${ctStatus(v).cls}">${esc(ctStatus(v).rotulo)}</span>` },
     { key: 'OBSERVACOES', label: 'Observações',
@@ -1281,36 +1296,62 @@ function ctAplicarFiltros() {
 }
 
 // A conta do mês passo a passo, só com os números que a view devolveu (o app não refaz a conta).
+// A 3ª coluna diz de onde cada número vem, para quem for conferir fora da tela ("prova real").
 function ctRenderConta() {
   const el = document.getElementById('ct-conta');
   const l = ctLinhasDoContrato().find(x => x.MES_GERACAO === state.ct.mesSel);
   if (!l) { el.innerHTML = ''; return; }
   const st = ctStatus(l.STATUS_VALIDACAO);
-  const lin = (rotulo, valor, cls = '') =>
-    `<tr class="${cls}"><td>${rotulo}</td><td class="ct-num">${valor}</td></tr>`;
+  const c = ctContratoAtual();
+  const usina = c && c.acronimo ? c.acronimo : 'da usina';
+  const loc = esc(ctLocador());
+  const mes = esc(ctMes(l.MES_GERACAO));
+  const lin = (rotulo, valor, fonte = '', cls = '') =>
+    `<tr class="${cls}"><td>${rotulo}</td><td class="ct-num">${valor}</td><td class="ct-fonte">${fonte}</td></tr>`;
   const compMwh = ctMWh(l.COMPENSADA_KWH);
   const faturas = l.N_FATURAS_AP ? ` (${l.N_FATURAS_AP} fatura${l.N_FATURAS_AP > 1 ? 's' : ''})` : '';
-  el.innerHTML = `<div class="ct-conta"><h3>Conta de ${esc(ctMes(l.MES_GERACAO))} · ` +
+  const fora = !ctComparado(l) && CT_SEM_COMPARACAO[l.STATUS_VALIDACAO]
+    ? `<p class="ct-nota">Este mês não entra na comparação: ${esc(CT_SEM_COMPARACAO[l.STATUS_VALIDACAO])}</p>` : '';
+  const prova = ctDevidoValido(l)
+    ? `<div class="ct-prova"><strong>Prova real, só com soma e subtração:</strong><br>` +
+      `devido = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
+      `${ctBrl(l.CUSD_FATURA_USINA)} − ${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)}</strong>` +
+      (ctComparado(l)
+        ? `<br>diferença = pago − devido = ${ctBrl(l.PAGO_SUNO)} − ${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)} = ` +
+          `<strong>${ctBrl(l.DIFERENCA_RS)}</strong> (${ctPct(l.DIFERENCA_PCT)})`
+        : '') + `</div>`
+    : '';
+  el.innerHTML = `<div class="ct-conta"><h3>Conta de ${mes} · ` +
     `<span class="status ${st.cls}">${esc(st.rotulo)}</span></h3>` +
-    `<p class="muted">Energia injetada ${ctMWh(l.INJETADA_KWH)} MWh · compensada nas faturas dos consorciados ` +
-    `${compMwh} MWh (${l.N_UCS_COMPENSANDO ?? 0} de ${l.N_UCS_RATEIO ?? 0} UCs)</p>` +
-    `<table><tbody>` +
-    lin('Tarifa compensável do mês (TE + TUSD + ICMS), R$/MWh', ctNum(l.TARIFA_COMPENSAVEL_MWH, 2)) +
-    lin('Fator de reajuste (tarifa ÷ tarifa base do contrato)', ctNum(l.FATOR_REAJUSTE, 4)) +
-    lin('Aluguel fixo do mês', ctBrl(l.ALUGUEL_FIXO)) +
-    lin(`(+) Parcela de performance (compensada ${compMwh} MWh contra a meta)`, ctBrl(l.PARCELA_PERFORMANCE)) +
-    lin('(−) CUSD (fatura da distribuidora da usina)', ctBrl(l.CUSD_FATURA_USINA)) +
-    lin('(−) O&M', ctBrl(l.OEM_MENSAL)) +
-    lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA), 'ct-total') +
-    lin(`Pago ao ${esc(ctLocador())} (contas a pagar${faturas})`, ctBrl(l.PAGO_SUNO)) +
-    lin('Diferença (pago − devido)', `${ctBrl(l.DIFERENCA_RS)} (${ctPct(l.DIFERENCA_PCT)})`, 'ct-total') +
-    lin('Energia que o valor pago pressupõe, MWh (compare com a compensada)', ctNum(l.ENERGIA_IMPLICITA_MWH, 1)) +
-    lin('Para comparar: aluguel devido se a base fosse a energia injetada', ctBrl(l.ALUGUEL_DEVIDO_INJETADA)) +
-    lin('Receita faturada aos consorciados com energia compensada', ctBrl(l.FATURADO_COM_COMPENSACAO)) +
-    `</tbody></table>` +
+    `<p class="muted">Energia compensada nas faturas dos consorciados: ${compMwh} MWh ` +
+    `(${l.N_UCS_COMPENSANDO ?? 0} de ${l.N_UCS_RATEIO ?? 0} UCs do rateio). ` +
+    `A injetada (${ctMWh(l.INJETADA_KWH)} MWh) é só referência: não entra na conta.</p>` +
+    `<table><thead><tr><th>Item</th><th class="ct-num">Valor</th><th>De onde vem / como se chega</th></tr></thead><tbody>` +
+    lin('Tarifa compensável do mês (R$/MWh)', ctNum(l.TARIFA_COMPENSAVEL_MWH, 2),
+        'Tabela de tarifas da distribuidora vigente no mês: (TE + TUSD) ÷ (1 − ICMS), sem PIS/COFINS') +
+    lin('Fator de reajuste', ctNum(l.FATOR_REAJUSTE, 4), 'Tarifa do mês ÷ tarifa base do contrato') +
+    lin('Aluguel fixo do mês', ctBrl(l.ALUGUEL_FIXO), 'Aluguel fixo base do contrato × fator de reajuste') +
+    lin('(+) Parcela de performance', ctBrl(l.PARCELA_PERFORMANCE),
+        `Aluguel fixo × (compensada ÷ meta do contrato − 100%). Compensada = ${compMwh} MWh; negativa quando fica abaixo da meta`) +
+    lin('(−) CUSD', ctBrl(l.CUSD_FATURA_USINA),
+        `Fatura da distribuidora da usina ${esc(usina)}: é o "Total Fatura" da aba Faturas - Usinas, na linha de ${mes}`) +
+    lin('(−) O&M', ctBrl(l.OEM_MENSAL), 'Entra como R$ 0: o contrato não traz o valor e não há fonte de dados') +
+    lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
+        'Fixo + parcela − CUSD − O&M (Anexo II do contrato)', 'ct-total') +
+    lin(`Pago ao ${loc}${faturas}`, ctBrl(l.PAGO_SUNO),
+        `Contas a pagar (Oracle): faturas do ${loc} com "Mês ref. ${mes}" na descrição, menos o cancelado`) +
+    lin('Diferença (pago − devido)', `${ctBrl(l.DIFERENCA_RS)} (${ctPct(l.DIFERENCA_PCT)})`,
+        'Positivo = pagou a mais que a fórmula; negativo = pagou a menos', 'ct-total') +
+    lin('Energia que o valor pago pressupõe (MWh)', ctNum(l.ENERGIA_IMPLICITA_MWH, 1),
+        'Quantos MWh compensados a fórmula precisaria para chegar ao valor pago; compare com a compensada acima') +
+    lin('Referência: devido se a base fosse a energia injetada', ctBrl(l.ALUGUEL_DEVIDO_INJETADA),
+        'Não é a regra do contrato; serve só para ver o efeito de usar a injetada em vez da compensada') +
+    lin('Referência: receita faturada aos consorciados com compensação', ctBrl(l.FATURADO_COM_COMPENSACAO),
+        'Informativo, não entra na conta') +
+    `</tbody></table>` + fora + prova +
     (l.OBSERVACOES ? `<p class="ct-nota">⚠ ${esc(ctObsTexto(l.OBSERVACOES))}</p>` : '') +
-    `<p class="ct-nota">Fórmula do contrato: devido = aluguel fixo + parcela de performance − CUSD − O&M. ` +
-    `Os números do contrato (aluguel fixo base, tarifa base, meta) ficam no dbt, em stg_02_contrato_parametros.</p></div>`;
+    `<p class="ct-nota">Os números do contrato (aluguel fixo base, tarifa base, meta) estão no painel ` +
+    `"Parâmetros e limites do contrato", logo acima da tabela.</p></div>`;
 }
 
 // Complemento da tela, recolhido: parâmetros do contrato que a conta usou (espelho do dbt, ver PARAMETROS em
@@ -1359,12 +1400,20 @@ function ctRenderTudo() {
     document.getElementById('ct-chips').innerHTML = '';
     document.getElementById('tbl-ct').innerHTML = '';
     document.getElementById('ct-conta').innerHTML = '';
+    document.getElementById('ct-leitura').innerHTML = '';
     return;
   }
   const quando = new Date(d.validado_em).toLocaleString('pt-BR', {
     day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
   const contrato = ctContratoAtual();
   const nome = contrato ? `${contrato.nome} (contrato ${contrato.id}) · ` : '';
+  document.getElementById('ct-leitura').innerHTML = `<div class="ct-leitura">` +
+    `<p><strong>Como ler.</strong> <strong>Devido</strong> é o que a fórmula do contrato manda pagar; ` +
+    `<strong>Pago</strong> é o que saiu no contas a pagar; <strong>Pago − devido</strong> positivo quer dizer que ` +
+    `se pagou a mais que a fórmula.</p>` +
+    `<p>Só a energia <strong>compensada</strong> entra na conta; a injetada é referência. Mês com traço (—) está fora ` +
+    `da comparação (antecipação ou ainda aguardando faturas): passe o mouse para ver o motivo. ` +
+    `Clique numa linha para ver a conta e de onde vem cada número.</p></div>`;
   info.textContent = `${nome}Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
     `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.`;
   ctRenderCards();

@@ -1465,6 +1465,101 @@ function exportarContratos() {
   exportar(linhas, `validacao_contrato_${hojeStr()}.xlsx`, 'meses', info);
 }
 
+// --- Documentações: como cada contrato funciona e como a conta é feita (api.documentacao_*; sem Snowflake) ---
+// Conteúdo estático montado em documentacao.py. A tela filtra por contrato e por texto; nada é calculado aqui.
+state.dc = { lista: [], contrato: null, doc: null };
+
+const dcNorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// item de lista: texto puro ou [destaque, texto]
+const dcItem = i => Array.isArray(i) ? `<strong>${esc(i[0])}</strong> ${esc(i[1])}` : esc(i);
+
+function dcBloco(b) {
+  switch (b.t) {
+    case 'p': return `<p>${esc(b.texto)}</p>`;
+    case 'nota': return b.texto ? `<p class="dc-nota">${esc(b.texto)}</p>` : '';
+    case 'ul': return `<ul>${b.itens.map(i => `<li>${dcItem(i)}</li>`).join('')}</ul>`;
+    case 'ol': return `<ol>${b.itens.map(i => `<li>${dcItem(i)}</li>`).join('')}</ol>`;
+    case 'formula':
+      return `<table class="dc-formula"><tbody>${b.linhas.map(l =>
+        `<tr><td>${esc(l[0])}</td><td>${esc(l[1])}</td></tr>`).join('')}</tbody></table>`;
+    case 'tabela':
+      return `<table class="dc-tabela"><thead><tr>${b.colunas.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>` +
+        `<tbody>${b.linhas.map(l => `<tr>${l.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    default: return '';
+  }
+}
+
+// o mesmo conteúdo em texto puro: serve à busca e ao botão Copiar texto
+function dcTexto(secoes) {
+  const item = i => Array.isArray(i) ? `${i[0]} ${i[1]}` : i;
+  return secoes.map(s => [s.titulo.toUpperCase()].concat(s.blocos.map(b => {
+    switch (b.t) {
+      case 'p': return b.texto;
+      case 'nota': return b.texto ? `Obs.: ${b.texto}` : '';
+      case 'ul': return b.itens.map(i => `- ${item(i)}`).join('\n');
+      case 'ol': return b.itens.map((i, n) => `${n + 1}. ${item(i)}`).join('\n');
+      case 'formula': return b.linhas.map(l => `${l[0]}: ${l[1]}`).join('\n');
+      case 'tabela': return [b.colunas.join(' | ')].concat(b.linhas.map(l => l.join(' | '))).join('\n');
+      default: return '';
+    }
+  })).filter(Boolean).join('\n\n')).join('\n\n\n');
+}
+
+function dcRender() {
+  const doc = state.dc.doc;
+  const corpo = document.getElementById('dc-corpo');
+  const info = document.getElementById('dc-info');
+  const busca = document.getElementById('dc-busca').value.trim();
+  if (!doc) { corpo.innerHTML = ''; info.textContent = ''; return; }
+  const termo = dcNorm(busca);
+  const vis = doc.secoes.filter(s => !termo || dcNorm(dcTexto([s])).includes(termo));
+  state.dc.visiveis = vis;
+  corpo.innerHTML = vis.length
+    ? vis.map(s => `<details class="dc-sec"${(termo || s.aberta) ? ' open' : ''}><summary>${esc(s.titulo)}</summary>` +
+        `${s.blocos.map(dcBloco).join('')}</details>`).join('')
+    : '<p class="muted">Nada na documentação bate com essa busca.</p>';
+  info.textContent = `${doc.titulo} · ${doc.fonte}` +
+    (termo ? ` · ${vis.length} de ${doc.secoes.length} seções com "${busca}"` : '');
+  document.getElementById('btn-dc-copiar').disabled = !vis.length;
+}
+
+async function dcCarregar() {
+  if (!state.dc.contrato) return;
+  const cid = state.dc.contrato;
+  const doc = await call(() => api().documentacao_obter(cid));
+  if (!doc) return;
+  state.dc.doc = doc;
+  dcRender();
+}
+
+// Abrir a aba: monta o filtro de contrato (uma vez) e carrega a documentação do selecionado
+async function dcOnOpen() {
+  if (!state.dc.lista.length) {
+    const r = await call(() => api().documentacao_listar());
+    if (!r) return;
+    state.dc.lista = r.contratos;
+    const sel = document.getElementById('dc-contrato');
+    sel.innerHTML = r.contratos.length
+      ? r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.nome)} (${esc(c.id)})</option>`).join('')
+      : '<option value="">Nenhum contrato documentado</option>';
+    sel.disabled = !r.contratos.length;
+    state.dc.contrato = r.contratos.length ? r.contratos[0].id : null;
+  }
+  if (!state.dc.doc) await dcCarregar();
+}
+
+function dcOnContrato() {
+  state.dc.contrato = document.getElementById('dc-contrato').value || null;
+  state.dc.doc = null;
+  dcCarregar();
+}
+
+async function dcCopiar() {
+  const ok = await copyText(dcTexto(state.dc.visiveis || []));
+  toast(ok ? 'Documentação copiada' : 'Falha ao copiar', ok ? 'success' : 'error');
+}
+
 // --- seletor de mês ---
 // Popula todos os <select class="sel-mes"> (dashboard + faturas) a partir de
 // state.mesesDisponiveis, marcando o mês selecionado.
@@ -2223,6 +2318,10 @@ async function refreshData() {
     toast('Nesta tela a leitura é pelo botão Validar.');
     return;
   }
+  if (active === 'documentacoes') {
+    toast('Esta tela é conteúdo fixo: não há o que atualizar.');
+    return;
+  }
   // O histórico lê o SQLite local, que só ganha linha quando a base recarrega.
   // Reconsultar o banco aqui é barato e é o que o usuário espera; puxar o
   // Snowflake de novo não traria nada que ele já não tenha escrito.
@@ -2278,6 +2377,7 @@ function switchView(view) {
   if (view === 'parceiros') loadParceiros();
   if (view === 'quickinvoices') qiOnOpen();
   if (view === 'contratos') ctOnOpen(); // monta o seletor (sem Snowflake); a leitura só no Validar
+  if (view === 'documentacoes') dcOnOpen(); // conteúdo estático, sem banco
   if (view === 'historico') {
     // o recorte "desde a última abertura" só vale quando se chega por um link da faixa do Dashboard
     if (!state.histPreservarDesde) state.historicoDesde = null;
@@ -2372,6 +2472,11 @@ function init() {
     document.getElementById('btn-export-ct').onclick = exportarContratos;
     document.getElementById('ct-contrato').onchange = ctOnContrato;
     document.getElementById('tbl-ct').onclick = ctOnLinha;
+
+    // Documentações (conteúdo estático: nenhuma leitura no Snowflake)
+    document.getElementById('dc-contrato').onchange = dcOnContrato;
+    document.getElementById('dc-busca').oninput = dcRender;
+    document.getElementById('btn-dc-copiar').onclick = dcCopiar;
     document.getElementById('btn-qi-enviar').onclick = qiPedirEnvio;
     document.getElementById('qi-modal-cancelar').onclick = qiFecharModal;
     document.getElementById('qi-modal-ok').onclick = qiConfirmarEnvio;

@@ -394,3 +394,15 @@ tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
 .ct-params td.ct-origem { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ct-params .ct-aviso { color: var(--warn); font-weight: 600; margin: 8px 0 0; }
 .ct-params .ct-nota { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+
+/* Aba Documentações */
+.dc-sec { margin: 0 0 12px; padding: 12px 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.dc-sec > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.dc-sec p, .dc-sec ul, .dc-sec ol { margin: 10px 0 0; line-height: 1.55; }
+.dc-sec ul, .dc-sec ol { padding-left: 22px; }
+.dc-sec li { margin-bottom: 6px; }
+.dc-sec table { width: 100%; max-width: 980px; margin-top: 10px; }
+.dc-formula td:first-child { width: 230px; color: var(--muted); }
+.dc-formula td:last-child { font-variant-numeric: tabular-nums; }
+.dc-tabela th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.dc-nota { color: var(--muted); font-size: 13px; }

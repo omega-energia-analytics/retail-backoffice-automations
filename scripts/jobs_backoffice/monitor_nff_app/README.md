@@ -668,6 +668,24 @@ performance → CUSD → O&M → devido → pago → diferença).
 Teste manual: clicar em Validar e conferir um mês na conta passo a passo contra a view no Snowflake;
 conferir que os meses `Aguardando compensação` mudam de status quando as faturas chegam.
 
+### Documentações: como cada contrato funciona e a conta, por filtro
+
+Aba pedida pela chefia: escolhe o contrato no seletor e lê, em seções recolhíveis, o resumo, como o contrato
+funciona, a fórmula do aluguel com um exemplo numérico, os parâmetros, os prazos, as fontes de dados, o
+que a validação cobre, os limites e um glossário. Tem busca por texto (ignora acento e abre as seções que
+casam) e o botão **Copiar texto**, para colar em e-mail ou chat.
+
+- **Conteúdo fixo, sem Snowflake.** Abre na hora; o "Atualizar" do topo só avisa que não há o que atualizar.
+- **Onde mora o texto:** `documentacao.py`. `DOCS` mapeia o número do contrato para a função que monta as
+  seções (`_secoes_con_2025_59_gd`). Os números (aluguel base, tarifa base, meta) e as listas de "o que entra /
+  o que não entra" vêm de `contratos.PARAMETROS`, então mudar lá muda a documentação junto. O exemplo da
+  conta é calculado com esses parâmetros, não digitado.
+- **Contrato novo:** cadastrar em `PARAMETROS` (ver `AGENTS.md` do staging no dbt) e acrescentar uma
+  `_secoes_<contrato>` em `DOCS`. Sem entrada em `DOCS` o contrato não aparece no seletor.
+- **Sem dado pessoal:** o módulo não pode ter nome de signatário, CPF, e-mail nem dado bancário do contrato.
+  O texto foi conferido contra o PDF assinado em 10/12/2026; se o contrato ganhar aditivo, revisar.
+
+
 ### Leitura: a view inteira ou um erro claro
 
 Até 06/12/2026 a leitura tinha degraus opcionais (o fallback de pagamento, a parcela dentro de um

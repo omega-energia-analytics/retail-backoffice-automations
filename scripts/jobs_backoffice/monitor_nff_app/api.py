@@ -380,6 +380,25 @@ class Api:
             traceback.print_exc()
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
+    # --- Documentações (como cada contrato funciona e como a conta é feita; conteúdo estático) ---
+    def documentacao_listar(self):
+        """Contratos do filtro da aba Documentações. Não toca no Snowflake."""
+        try:
+            import documentacao
+            return {"ok": True, "data": documentacao.listar()}
+        except Exception as e:
+            print(f"[api] ERRO em documentacao_listar: {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def documentacao_obter(self, contrato_id):
+        """Seções da documentação de um contrato (texto, fórmulas, tabelas)."""
+        try:
+            import documentacao
+            return {"ok": True, "data": documentacao.obter(contrato_id)}
+        except Exception as e:
+            print(f"[api] ERRO em documentacao_obter({contrato_id!r}): {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
     # --- Anotações por fatura (compartilhadas pelo SharePoint) ---
     def _anot(self):
         """Serviço de anotações, criado na 1ª vez. A pasta do SharePoint vem do conf (mesmo

@@ -24,6 +24,7 @@
            Para religar, descomente a linha abaixo. -->
       <!-- <button class="nav-btn" data-view="historico"><span class="ico" data-icone="historico"></span>Histórico</button> -->
       <button class="nav-btn" data-view="contratos"><span class="ico" data-icone="check"></span>Contratos</button>
+      <button class="nav-btn" data-view="documentacoes"><span class="ico" data-icone="doc"></span>Documentações</button>
       <!-- <button class="nav-btn" data-view="nffs">NFFs</button> -->
       <!-- <button class="nav-btn" data-view="excel">Processar Excel</button> -->
     </nav>
@@ -166,6 +167,19 @@
       <div class="chips" id="ct-chips"></div>
       <div class="table-wrap"><table id="tbl-ct"></table></div>
       <div id="ct-conta"></div>
+    </section>
+
+    <!-- DOCUMENTAÇÕES: como cada contrato funciona e como a conta é feita (conteúdo estático, sem Snowflake) -->
+    <section id="view-documentacoes" class="view">
+      <h1>Documentações — como cada contrato funciona e como a conta é feita</h1>
+      <div class="filters">
+        <label class="mes-label" for="dc-contrato">Contrato</label>
+        <select id="dc-contrato" disabled><option value="">Carregando…</option></select>
+        <input type="text" id="dc-busca" placeholder="Buscar na documentação (ex.: O&M, antecipação, prazo, CUSD)...">
+        <button id="btn-dc-copiar" class="secondary" title="Copiar o texto da documentação filtrada" disabled><span class="ico" data-icone="copiar"></span>Copiar texto</button>
+      </div>
+      <p class="muted" id="dc-info"></p>
+      <div id="dc-corpo"></div>
     </section>
 
     <!-- FATURAS PARCEIRO -->

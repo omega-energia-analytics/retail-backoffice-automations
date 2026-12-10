@@ -95,6 +95,7 @@ PARAMETROS = {
                 "erro no pagamento: é um ponto para conferir.",
         "aluguel_fixo_base": 233431.42,
         "tarifa_base_mwh": 1056.97,
+        "meta_mwh": 368,  # só para o exemplo da aba Documentações; a conta de verdade é a da view
         "itens": [
             ("Contrato", "CON-2025-59-GD, locação da UFV Itabira (MG-SUN-01)", "contrato"),
             ("Locador", "SUNO Energias Limpas FII", "contrato"),

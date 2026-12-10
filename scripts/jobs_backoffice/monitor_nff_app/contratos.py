@@ -30,7 +30,8 @@ SQL = (
 )
 
 # A view recalcula a cada consulta (lê a V_PNL_GD, que é pesada): ~15-20 s com o warehouse livre.
-TIMEOUT_S = 180
+# A fila do warehouse conta no timeout; 180 s estourou com ele lotado (10/12/2026), então 300 s.
+TIMEOUT_S = 300
 
 # Status que entram nos totais de "pago x devido": os que de fato compararam o pago com a fórmula.
 STATUS_AVALIADOS = ("OK", "ATENCAO", "DIVERGENTE")
@@ -121,8 +122,25 @@ class ContratosService:
             registros = cur.fetchall()
         except Exception as e:
             self._resetar_conexao()
-            raise RuntimeError(
-                f"Não foi possível ler a V_VALIDACAO_CONTRATO ({type(e).__name__}: {e}). Se for "
-                "permissão, peça a role RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO."
-            ) from e
+            raise RuntimeError(_mensagem_de_erro(e)) from e
         return montar([linha_de(r) for r in registros])
+
+
+def _mensagem_de_erro(e):
+    """Diz a causa provável. Timeout e permissão pedem ações opostas; a mensagem antiga sugeria role
+    até quando o warehouse estava só ocupado (a fila conta no tempo do timeout)."""
+    sqlstate = str(getattr(e, "sqlstate", "") or "")
+    errno = getattr(e, "errno", None)
+    texto = str(e).lower()
+    if sqlstate == "57014" or errno == 604 or "timeout" in texto:
+        return (
+            f"A leitura da V_VALIDACAO_CONTRATO passou de {TIMEOUT_S} s e foi cancelada. Com o warehouse "
+            "livre ela leva uns 20 s: provavelmente ele está ocupado (a fila conta no tempo). "
+            "Tente de novo mais tarde."
+        )
+    if errno in (2003, 3001, 2043) or "insufficient privileges" in texto or "does not exist or not authorized" in texto:
+        return (
+            "Sem permissão para ler a V_VALIDACAO_CONTRATO. Peça a role "
+            "RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO."
+        )
+    return f"Não foi possível ler a V_VALIDACAO_CONTRATO ({type(e).__name__}: {e})."

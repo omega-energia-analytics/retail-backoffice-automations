@@ -360,12 +360,21 @@ class Api:
             self._contratos_svc = contratos.ContratosService()
         return self._contratos_svc
 
-    def contratos_validar(self):
-        """Botão Validar: lê a V_VALIDACAO_CONTRATO (a conta já vem feita) e devolve linhas e resumo por contrato."""
+    def contratos_listar(self):
+        """Contratos do seletor e seus parâmetros. Não toca no Snowflake: sai de PARAMETROS (contratos.py)."""
+        try:
+            import contratos
+            return {"ok": True, "data": contratos.listar()}
+        except Exception as e:
+            print(f"[api] ERRO em contratos_listar: {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar(self, contrato_id):
+        """Botão Validar: lê da V_VALIDACAO_CONTRATO os meses do contrato escolhido (a conta já vem feita)."""
         import traceback
         try:
-            print("[api] contratos_validar()", flush=True)
-            return {"ok": True, "data": self._contratos().validar()}
+            print(f"[api] contratos_validar({contrato_id!r})", flush=True)
+            return {"ok": True, "data": self._contratos().validar(contrato_id)}
         except Exception as e:
             print(f"[api] ERRO em contratos_validar: {e}", flush=True)
             traceback.print_exc()

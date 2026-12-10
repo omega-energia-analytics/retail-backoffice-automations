@@ -638,8 +638,10 @@ performance → CUSD → O&M → devido → pago → diferença).
   no título do painel e no export, sempre junto do número. O `locador` rotula a coluna do valor pago
   ("Pago ao SUNO"). Sem cadastro, cai no acrônimo da usina.
 - **Mais de um contrato:** a view já suporta (cada passo liga pelo `CONTRATO_ID` e pelos parâmetros; basta
-  uma linha nova no `stg_02`). O seletor "Contrato" está sempre na tela e lista os que a view devolver
-  (um, hoje); fica desabilitado até o primeiro Validar. Contrato novo também precisa de uma entrada em `PARAMETROS`, senão a
+  uma linha nova no `stg_02`). O seletor "Contrato" fica preenchido ao abrir a aba, com os contratos de
+  `PARAMETROS` (não há cadastro no Snowflake, então a lista vem do app; `api.contratos_listar` não toca
+  no banco). Você escolhe o contrato e o **Validar lê só aquele** (`WHERE CONTRATO_ID = %s`); trocar o
+  contrato limpa o resultado anterior. Contrato novo precisa de uma entrada em `PARAMETROS`, senão a
   aba avisa que não há parâmetros cadastrados. Limites: a fórmula do Anexo II é a mesma para todos, e o
   contas a pagar é somado por fornecedor (dois contratos do mesmo locador somariam as mesmas faturas).
 - **Só lê quando clica em Validar** — abrir a aba não consulta o banco.

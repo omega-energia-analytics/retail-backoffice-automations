@@ -24,9 +24,10 @@ COLUNAS = [
     "FATURADO_COM_COMPENSACAO", "RECEBIDO_CONSORCIADOS", "STATUS_VALIDACAO", "OBSERVACOES",
 ]
 
+# Um contrato por validação (o escolhido no seletor). %s = CONTRATO_ID, via bind do conector.
 SQL = (
     "SELECT " + ", ".join(COLUNAS) +
-    " FROM RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO ORDER BY CONTRATO_ID, MES_GERACAO"
+    " FROM RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO WHERE CONTRATO_ID = %s ORDER BY MES_GERACAO"
 )
 
 # A view recalcula a cada consulta (lê a V_PNL_GD, que é pesada): ~15-20 s com o warehouse livre.
@@ -51,6 +52,7 @@ PARAMETROS = {
         # linha de info e no export. `locador` rotula a coluna do valor pago.
         "nome": "SUNO · UFV Itabira",
         "locador": "SUNO",
+        "acronimo": "MG-SUN-01",
         "aluguel_fixo_base": 233431.42,
         "tarifa_base_mwh": 1056.97,
         "itens": [
@@ -70,6 +72,10 @@ PARAMETROS = {
 }
 
 TOLERANCIA_ESPELHO = 0.005  # 0,5%: acima disso o espelho da tela não bate com o que a view usou
+
+
+def _itens(cid):
+    return [{"rotulo": r, "valor": v, "de": d} for r, v, d in PARAMETROS.get(cid, {}).get("itens", [])]
 
 
 def _br(v):
@@ -160,11 +166,7 @@ def montar(linhas, validado_em=None):
         "contratos": ordem,
         "resumos": {cid: resumir(ls) for cid, ls in por_contrato.items()},
         "parametros": {
-            cid: {
-                "itens": [{"rotulo": r, "valor": v, "de": d}
-                          for r, v, d in PARAMETROS.get(cid, {}).get("itens", [])],
-                "avisos": _conferir(cid, ls),
-            }
+            cid: {"itens": _itens(cid), "avisos": _conferir(cid, ls)}
             for cid, ls in por_contrato.items()
         },
         "validado_em": validado_em or datetime.datetime.now().isoformat(timespec="seconds"),
@@ -191,16 +193,30 @@ class ContratosService:
             pass
         self._conn = None
 
-    def validar(self):
-        """Lê a view (que refaz a conta de todos os contratos e meses) e devolve o resumo para a tela."""
+    def validar(self, contrato_id):
+        """Lê da view os meses do contrato escolhido (a conta já vem feita) e devolve o resumo para a tela."""
+        if contrato_id not in PARAMETROS:
+            raise ValueError(f"Contrato desconhecido: {contrato_id!r}. Escolha um da lista.")
         try:
             cur = self._conexao().cursor()
-            cur.execute(SQL, timeout=TIMEOUT_S)
+            cur.execute(SQL, (contrato_id,), timeout=TIMEOUT_S)
             registros = cur.fetchall()
         except Exception as e:
             self._resetar_conexao()
             raise RuntimeError(_mensagem_de_erro(e)) from e
         return montar([linha_de(r) for r in registros])
+
+
+def listar():
+    """Contratos que o app sabe validar, para o seletor. Não consulta o banco: a lista vem de PARAMETROS
+    (não existe cadastro de contratos no Snowflake), então o seletor já aparece preenchido ao abrir a aba."""
+    return {
+        "contratos": [
+            {"id": cid, "acronimo": p.get("acronimo"), "nome": p.get("nome") or cid, "locador": p.get("locador")}
+            for cid, p in PARAMETROS.items()
+        ],
+        "parametros": {cid: _itens(cid) for cid in PARAMETROS},
+    }
 
 
 def _mensagem_de_erro(e):

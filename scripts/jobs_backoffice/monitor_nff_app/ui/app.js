@@ -1184,7 +1184,9 @@ const CT_FILTROS = [
   { key: 'obs',         label: 'Com observação',         pred: l => !!l.OBSERVACOES }
 ];
 
-state.ct = { dados: null, contrato: null, filtro: 'all', filtradas: [], mesSel: null };
+// lista/parametros: os contratos do seletor, vindos de api.contratos_listar (sem banco);
+// dados: o resultado do Validar, só do contrato selecionado.
+state.ct = { lista: [], parametros: {}, dados: null, contrato: null, filtro: 'all', filtradas: [], mesSel: null };
 
 const ctNum = (v, casas = 1) => v == null ? '—' :
   Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
@@ -1200,8 +1202,7 @@ function ctMes(iso) {
 }
 
 // o contrato selecionado ({id, acronimo, nome, locador}); nome é o que a pessoa reconhece ("SUNO · UFV Itabira")
-const ctContratoAtual = () => state.ct.dados
-  ? (state.ct.dados.contratos.find(c => c.id === state.ct.contrato) || null) : null;
+const ctContratoAtual = () => state.ct.lista.find(c => c.id === state.ct.contrato) || null;
 const ctLocador = () => { const c = ctContratoAtual(); return c && c.locador ? c.locador : 'locador'; };
 
 function ctCols() {
@@ -1315,12 +1316,14 @@ function ctRenderConta() {
 // Parâmetros do contrato que a conta usou (espelho do dbt, ver PARAMETROS em contratos.py).
 function ctRenderParams() {
   const el = document.getElementById('ct-params');
-  const p = state.ct.dados && state.ct.dados.parametros[state.ct.contrato];
-  if (!p) { el.innerHTML = ''; return; }
+  const itens = state.ct.parametros[state.ct.contrato];
+  if (!itens) { el.innerHTML = ''; return; }
   const origem = { contrato: 'do contrato', 'validação': 'premissa da validação' };
-  const avisos = p.avisos.map(a => `<p class="ct-aviso">⚠ ${esc(a)}</p>`).join('');
-  const tabela = p.itens.length
-    ? `<table><tbody>${p.itens.map(i =>
+  // os avisos de deriva só existem depois do Validar (comparam o espelho com o que a view usou)
+  const val = state.ct.dados && state.ct.dados.parametros[state.ct.contrato];
+  const avisos = (val ? val.avisos : []).map(a => `<p class="ct-aviso">⚠ ${esc(a)}</p>`).join('');
+  const tabela = itens.length
+    ? `<table><tbody>${itens.map(i =>
         `<tr><td>${esc(i.rotulo)}</td><td>${esc(i.valor)}</td><td class="ct-origem">${esc(origem[i.de] || i.de)}</td></tr>`
       ).join('')}</tbody></table>` +
       `<p class="ct-nota">Digitados à mão a partir do contrato (não há cadastro no Snowflake) no dbt, em ` +
@@ -1337,8 +1340,10 @@ function ctRenderTudo() {
   const linhas = ctLinhasDoContrato();
   ctRenderParams();
   if (!d || !linhas.length) {
+    const c = ctContratoAtual();
     info.textContent = d ? 'A view não devolveu meses para este contrato.' :
-      'Clique em Validar para refazer a conta do contrato e comparar com o que foi pago. A leitura leva alguns segundos.';
+      (c ? `Contrato selecionado: ${c.nome}. ` : '') +
+      'Clique em Validar para refazer a conta e comparar com o que foi pago. A leitura leva alguns segundos.';
     document.getElementById('ct-cards').innerHTML = '';
     document.getElementById('ct-chips').innerHTML = '';
     document.getElementById('tbl-ct').innerHTML = '';
@@ -1347,8 +1352,8 @@ function ctRenderTudo() {
   }
   const quando = new Date(d.validado_em).toLocaleString('pt-BR', {
     day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
-  const contrato = d.contratos.find(c => c.id === state.ct.contrato);
-  const nome = d.contratos.length === 1 && contrato ? `${contrato.nome} (contrato ${contrato.id}) · ` : '';
+  const contrato = ctContratoAtual();
+  const nome = contrato ? `${contrato.nome} (contrato ${contrato.id}) · ` : '';
   info.textContent = `${nome}Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
     `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.`;
   ctRenderCards();
@@ -1356,15 +1361,31 @@ function ctRenderTudo() {
   ctRenderConta();
 }
 
+// Abrir a aba: monta o seletor com os contratos conhecidos (api.contratos_listar, sem Snowflake). O
+// Validar lê só o contrato escolhido aqui.
+async function ctOnOpen() {
+  if (!state.ct.lista.length) {
+    const r = await call(() => api().contratos_listar());
+    if (!r) return;
+    state.ct.lista = r.contratos;
+    state.ct.parametros = r.parametros;
+    const sel = document.getElementById('ct-contrato');
+    sel.innerHTML = r.contratos.length
+      ? r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.nome)} (${esc(c.id)})</option>`).join('')
+      : '<option value="">Nenhum contrato cadastrado</option>';
+    sel.disabled = !r.contratos.length;
+    document.getElementById('btn-ct-validar').disabled = !r.contratos.length;
+    state.ct.contrato = r.contratos.length ? r.contratos[0].id : null;
+  }
+  ctRenderTudo();
+}
+
 async function ctValidar() {
-  const r = await call(() => api().contratos_validar());
+  if (!state.ct.contrato) { toast('Escolha um contrato', 'error'); return; }
+  const cid = state.ct.contrato;
+  const r = await call(() => api().contratos_validar(cid));
   if (!r) return;
   state.ct.dados = r;
-  const sel = document.getElementById('ct-contrato');
-  sel.innerHTML = r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.nome)} (${esc(c.id)})</option>`).join('');
-  if (!r.contratos.some(c => c.id === state.ct.contrato)) state.ct.contrato = r.contratos.length ? r.contratos[0].id : null;
-  sel.value = state.ct.contrato || '';
-  sel.disabled = !r.contratos.length;
   state.ct.filtro = 'all';
   state.ct.mesSel = null;
   document.getElementById('btn-export-ct').disabled = !r.linhas.length;
@@ -1372,10 +1393,13 @@ async function ctValidar() {
   toast(`${r.linhas.length} meses validados`, 'success');
 }
 
+// trocar o contrato descarta o resultado anterior (era de outro contrato): só mostra de novo após Validar
 function ctOnContrato() {
   state.ct.contrato = document.getElementById('ct-contrato').value || null;
+  state.ct.dados = null;
   state.ct.filtro = 'all';
   state.ct.mesSel = null;
+  document.getElementById('btn-export-ct').disabled = true;
   ctRenderTudo();
 }
 
@@ -2242,7 +2266,7 @@ function switchView(view) {
   if (view === 'emaberto') loadEmAberto();
   if (view === 'parceiros') loadParceiros();
   if (view === 'quickinvoices') qiOnOpen();
-  if (view === 'contratos') ctRenderTudo(); // não consulta o banco: só mostra o que já foi validado
+  if (view === 'contratos') ctOnOpen(); // monta o seletor (sem Snowflake); a leitura só no Validar
   if (view === 'historico') {
     // o recorte "desde a última abertura" só vale quando se chega por um link da faixa do Dashboard
     if (!state.histPreservarDesde) state.historicoDesde = null;

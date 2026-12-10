@@ -362,3 +362,28 @@ input.qi-ate { flex: none; width: 150px; }
 .obs-excluir:hover { color: var(--danger-texto); }
 .obs-status { font-size: 12px; margin: 8px 0 0; }
 .obs-status.aviso { color: var(--warn); }
+
+/* Aba Contratos: status da validação e a conta do mês */
+.status.status-ct-ok { background: rgba(50,202,160,0.10); color: var(--ok); }
+.status.status-ct-atencao { background: rgba(245,158,11,0.10); color: var(--warn); }
+.status.status-ct-divergente { background: rgba(255,107,94,0.10); color: var(--danger-texto); }
+.status.status-ct-espera { background: rgba(237,233,229,0.10); color: var(--text-2); }
+.status.status-ct-neutro { background: transparent; color: var(--muted); padding-left: 0; }
+.row-bad { background: rgba(255,107,94,0.06); }
+tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
+#tbl-ct tbody tr { cursor: pointer; }
+.ct-conta { margin-top: 20px; padding: 16px 20px; background: var(--surface, rgba(255,255,255,0.03)); border-radius: 10px; }
+.ct-conta h3 { margin: 0 0 4px; font-size: 15px; }
+.ct-conta table { width: 100%; max-width: 640px; }
+.ct-conta td.ct-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-conta tr.ct-total td { border-top: 1px solid var(--muted); font-weight: 600; }
+.ct-conta .ct-nota { color: var(--muted); font-size: 12px; margin-top: 10px; }
+
+/* Aba Contratos: escopo da validação (o que entra e o que não entra na conta), sempre visível */
+.ct-escopo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin: 0 0 20px; padding: 14px 20px;
+  background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 10px; }
+.ct-escopo h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.ct-escopo ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.ct-escopo li { margin-bottom: 4px; }
+.ct-escopo .ct-escopo-nota { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 980px) { .ct-escopo { grid-template-columns: 1fr; } }

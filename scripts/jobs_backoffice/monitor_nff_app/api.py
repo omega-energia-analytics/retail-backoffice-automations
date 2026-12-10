@@ -26,6 +26,8 @@ class Api:
         self._cache_parceiros = None
         # Quick Invoices Usinas: criado na 1ª vez que a tela é usada (ver _qi)
         self._quick_invoices = None
+        # Aba Contratos (validação do aluguel): criado na 1ª validação (ver _contratos)
+        self._contratos_svc = None
         # Anotações por fatura (SharePoint compartilhado): criado na 1ª vez que são usadas (ver _anot)
         self._anotacoes = None
         db.init_db()
@@ -347,6 +349,25 @@ class Api:
             return {"ok": True, "data": self._qi().enviar(ids)}
         except Exception as e:
             print(f"[api] ERRO em qi_enviar: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # --- Contratos (validação do aluguel contra a fórmula do contrato) ---
+    def _contratos(self):
+        """Serviço da aba Contratos, criado na 1ª validação (a conexão com o Snowflake abre aí)."""
+        if self._contratos_svc is None:
+            import contratos
+            self._contratos_svc = contratos.ContratosService()
+        return self._contratos_svc
+
+    def contratos_validar(self):
+        """Botão Validar: lê a V_VALIDACAO_CONTRATO (a conta já vem feita) e devolve linhas e resumo por contrato."""
+        import traceback
+        try:
+            print("[api] contratos_validar()", flush=True)
+            return {"ok": True, "data": self._contratos().validar()}
+        except Exception as e:
+            print(f"[api] ERRO em contratos_validar: {e}", flush=True)
             traceback.print_exc()
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 

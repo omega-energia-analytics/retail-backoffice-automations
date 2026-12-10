@@ -173,6 +173,12 @@ filtro que não está na `Info` volta a ser filtro invisível.
 
 ### O histórico grava mudança, não snapshot
 
+> **A aba Histórico está desligada desde 10/12/2026** (sem uso): o botão do menu está comentado no
+> `index.html`. A tela, a API e o gravador seguem intactos, e o histórico **continua sendo gravado**.
+> Na faixa "o que mudou" do Dashboard, os itens que abriam o Histórico (chegaram, pagas, valor
+> alterado) viram texto simples; "ficou vencida" segue levando a Em aberto. Para religar, descomente o
+> botão: a faixa volta a linkar sozinha (`abaLigada('historico')` no `app.js`).
+
 A aba **Histórico** responde "o que mudou nesta usina ao longo do tempo?" — a pergunta que o painel,
 que só mostra o agora, não respondia. Grava em `historico_fatura` (mesmo SQLite do `controle_nff`,
 então sobrevive a fechar o app).
@@ -608,6 +614,35 @@ Teste manual (o que a suíte não cobre — Snowflake, SharePoint e Excel): busc
 que as contagens fecham com o Oracle; enviar **3 linhas para uma cópia** da planilha (apontar
 `MONITOR_NFF_ARQUIVO_EXCEL`) e checar a aba `NFFs`. Não teste o envio na planilha em uso: ele grava
 log de verdade e suja o KPI 1.
+
+### Contratos: o aluguel pago bate com a fórmula do contrato?
+
+Aba nova (10/12/2026), hoje com um contrato: **SUNO / UFV Itabira (CON-2025-59-GD)**. O botão
+**Validar** lê a `RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO` (dbt, `retail-backoffice`) e mostra, por
+mês de geração, o aluguel que a fórmula do Anexo II daria contra o que foi lançado no contas a pagar do
+Oracle. Clicar numa linha abre a conta do mês passo a passo (tarifa → fator → aluguel fixo → parcela de
+performance → CUSD → O&M → devido → pago → diferença).
+
+- **O app não calcula nada.** Toda a conta e os números do contrato (aluguel fixo base, tarifa base,
+  meta, tolerâncias) vivem no dbt (`stg_02_contrato_parametros` e seguintes); `contratos.py` só lê,
+  resume por status e devolve. Mudou o contrato ou a regra? Muda no dbt, não aqui.
+- **Só lê quando clica em Validar** — abrir a aba não consulta o banco.
+- **Status:** `OK` (até 5% de diferença), `Atenção` (5–15%), `Divergente` (> 15%), `Antecipação` (6
+  primeiros meses, fora da comparação), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura
+  no AP` / `Sem dado` (ainda não dá para comparar). Totais e % do card "Avaliados" somam só os meses
+  OK/Atenção/Divergente.
+- **Role necessária:** `RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO`. Sem ela o erro diz qual pedir.
+- **Escopo explícito na tela:** um bloco fixo, visível antes mesmo de validar (`#ct-escopo` no
+  `index.html`), diz o que entra na conta e o que não entra, para o status não ser lido como mais do
+  que é: a base é a energia *compensada*, não a *compensada e paga* (não há fonte do pago por UC, então
+  a inadimplência não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do
+  pagamento, então só o valor é validado, não o prazo; a antecipação fica fora. Se a view passar a ter
+  alguma dessas fontes, atualize o bloco e esta lista.
+- **"Atualizar" do topo e o auto-atualizar não fazem nada nesta aba** (só avisam): a leitura é sempre
+  pelo botão Validar.
+
+Teste manual: clicar em Validar e conferir um mês na conta passo a passo contra a view no Snowflake;
+conferir que os meses `Aguardando compensação` mudam de status quando as faturas chegam.
 
 ### Leitura: a view inteira ou um erro claro
 

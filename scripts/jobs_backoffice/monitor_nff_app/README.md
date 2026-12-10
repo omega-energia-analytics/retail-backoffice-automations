@@ -650,12 +650,13 @@ performance → CUSD → O&M → devido → pago → diferença).
   no AP` / `Sem dado` (ainda não dá para comparar). Totais e % do card "Avaliados" somam só os meses
   OK/Atenção/Divergente.
 - **Role necessária:** `RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO`. Sem ela o erro diz qual pedir.
-- **Escopo explícito na tela:** um bloco fixo, visível antes mesmo de validar (`#ct-escopo` no
-  `index.html`), diz o que entra na conta e o que não entra, para o status não ser lido como mais do
-  que é: a base é a energia *compensada*, não a *compensada e paga* (não há fonte do pago por UC, então
-  a inadimplência não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do
-  pagamento, então só o valor é validado, não o prazo; a antecipação fica fora. Se a view passar a ter
-  alguma dessas fontes, atualize o bloco e esta lista.
+- **O que entra e o que não entra na conta é do contrato, não da tela:** fica em `PARAMETROS` (chaves
+  `entra`, `nao_entra`, `nota`) e aparece dentro do painel recolhido "Parâmetros e limites do contrato
+  <nome>", ao lado dos parâmetros, para o status não ser lido como mais do que é. No SUNO/Itabira: a base é
+  a energia *compensada*, não a *compensada e paga* (não há fonte do pago por UC, então a inadimplência
+  não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do pagamento, então só o
+  valor é validado, não o prazo; a antecipação fica fora. O painel abre sozinho se houver aviso de
+  parâmetros desatualizados. Se a view passar a ter alguma dessas fontes, atualize `PARAMETROS` e esta lista.
 - **"Atualizar" do topo e o auto-atualizar não fazem nada nesta aba** (só avisam): a leitura é sempre
   pelo botão Validar.
 

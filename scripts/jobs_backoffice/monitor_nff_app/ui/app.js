@@ -1313,25 +1313,36 @@ function ctRenderConta() {
     `Os números do contrato (aluguel fixo base, tarifa base, meta) ficam no dbt, em stg_02_contrato_parametros.</p></div>`;
 }
 
-// Parâmetros do contrato que a conta usou (espelho do dbt, ver PARAMETROS em contratos.py).
+// Complemento da tela, recolhido: parâmetros do contrato que a conta usou (espelho do dbt, ver PARAMETROS em
+// contratos.py) e o que entra / não entra na conta DESTE contrato, para o status não ser lido como mais do que é.
 function ctRenderParams() {
   const el = document.getElementById('ct-params');
-  const itens = state.ct.parametros[state.ct.contrato];
-  if (!itens) { el.innerHTML = ''; return; }
+  const p = state.ct.parametros[state.ct.contrato];
+  if (!p) { el.innerHTML = ''; return; }
   const origem = { contrato: 'do contrato', 'validação': 'premissa da validação' };
   // os avisos de deriva só existem depois do Validar (comparam o espelho com o que a view usou)
   const val = state.ct.dados && state.ct.dados.parametros[state.ct.contrato];
-  const avisos = (val ? val.avisos : []).map(a => `<p class="ct-aviso">⚠ ${esc(a)}</p>`).join('');
-  const tabela = itens.length
-    ? `<table><tbody>${itens.map(i =>
+  const avisosLista = val ? val.avisos : [];
+  const avisos = avisosLista.map(a => `<p class="ct-aviso">⚠ ${esc(a)}</p>`).join('');
+  const tabela = p.itens.length
+    ? `<table><tbody>${p.itens.map(i =>
         `<tr><td>${esc(i.rotulo)}</td><td>${esc(i.valor)}</td><td class="ct-origem">${esc(origem[i.de] || i.de)}</td></tr>`
       ).join('')}</tbody></table>` +
       `<p class="ct-nota">Digitados à mão a partir do contrato (não há cadastro no Snowflake) no dbt, em ` +
       `stg_02_contrato_parametros. Esta lista é um espelho: se o contrato mudar, atualize os dois.</p>`
     : '';
+  const lista = (titulo, itens) => itens.length
+    ? `<div><h3>${titulo}</h3><ul>${itens.map(i =>
+        `<li><strong>${esc(i.destaque)}</strong> ${esc(i.texto)}</li>`).join('')}</ul></div>` : '';
+  const escopo = p.entra.length || p.nao_entra.length
+    ? `<div class="ct-escopo">${lista('O que entra na conta', p.entra)}${lista('O que NÃO entra (e o efeito)', p.nao_entra)}` +
+      (p.nota ? `<p class="ct-escopo-nota">${esc(p.nota)}</p>` : '') + `</div>`
+    : '';
   const c = ctContratoAtual();
-  const titulo = c ? `Parâmetros do contrato ${esc(c.nome)} usados na conta` : 'Parâmetros do contrato usados na conta';
-  el.innerHTML = `<details class="ct-params" open><summary>${titulo}</summary>${avisos}${tabela}</details>`;
+  const titulo = c ? `Parâmetros e limites do contrato ${esc(c.nome)}` : 'Parâmetros e limites do contrato';
+  // recolhido por padrão; mantém aberto se a pessoa abriu, e abre sozinho se há aviso de parâmetros desatualizados
+  const aberto = !!el.querySelector('details[open]') || avisosLista.length > 0;
+  el.innerHTML = `<details class="ct-params"${aberto ? ' open' : ''}><summary>${titulo}</summary>${avisos}${tabela}${escopo}</details>`;
 }
 
 function ctRenderTudo() {

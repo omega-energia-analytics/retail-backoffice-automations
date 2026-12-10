@@ -159,30 +159,7 @@
       </div>
       <p class="muted" id="ct-info">Clique em Validar para refazer a conta do contrato e comparar com o que foi pago. A leitura leva alguns segundos.</p>
 
-      <!-- Escopo da validação: fixo e sempre visível, para ninguém ler o status como mais do que ele é.
-           Se a view mudar (ex.: passar a ter O&M ou a energia paga), atualizar aqui e no README. -->
-      <div class="ct-escopo" id="ct-escopo">
-        <div>
-          <h3>O que entra na conta</h3>
-          <ul>
-            <li><strong>Energia compensada</strong> nas faturas dos consorciados, no mês seguinte ao da geração. As UCs são as dos rateios dos últimos 3 meses.</li>
-            <li><strong>Tarifa compensável</strong> da distribuidora no mês (TE + TUSD, com ICMS) e a <strong>CUSD</strong> (fatura da distribuidora da usina).</li>
-            <li><strong>Números do contrato</strong>: aluguel fixo base, tarifa base e meta de geração (mantidos no dbt).</li>
-            <li><strong>Valor pago</strong>: as faturas de arrendamento do locador lançadas no contas a pagar (Oracle).</li>
-          </ul>
-        </div>
-        <div>
-          <h3>O que NÃO entra (e o efeito)</h3>
-          <ul>
-            <li><strong>Energia paga pelos consorciados.</strong> O contrato remunera a energia compensada <em>e paga</em>, mas não há fonte do pago por UC. Usa-se a compensada, então a inadimplência não é descontada e o devido tende a ficar para cima.</li>
-            <li><strong>O&amp;M.</strong> O contrato prevê o desconto, mas não achamos a fonte do valor. Entra como R$&nbsp;0, e o devido fica acima do correto no valor do O&amp;M.</li>
-            <li><strong>Data do pagamento.</strong> O contas a pagar não traz a data, só se está paga. O prazo do contrato (dia 30 do mês seguinte) <strong>não é validado</strong>, só o valor.</li>
-            <li><strong>Antecipação</strong> (6 primeiros meses) fica fora da comparação.</li>
-          </ul>
-        </div>
-        <p class="ct-escopo-nota">O status diz se o valor pago bate com a fórmula <strong>com essas premissas</strong>. Diferença não é prova de erro no pagamento: é um ponto para conferir.</p>
-      </div>
-
+      <!-- Parâmetros do contrato + o que entra / não entra na conta: recolhido, é complemento (ctRenderParams) -->
       <div id="ct-params"></div>
 
       <div class="tiles" id="ct-cards"></div>

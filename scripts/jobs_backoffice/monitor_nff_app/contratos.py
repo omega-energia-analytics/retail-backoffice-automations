@@ -53,6 +53,32 @@ PARAMETROS = {
         "nome": "SUNO · UFV Itabira",
         "locador": "SUNO",
         "acronimo": "MG-SUN-01",
+        # Escopo da conta DESTE contrato (o que entra e o que não entra), mostrado no painel de
+        # parâmetros para o status não ser lido como mais do que é. Cada item: (destaque, texto).
+        # Se a view passar a ter uma dessas fontes (energia paga, O&M, data do pagamento), atualize aqui.
+        "entra": [
+            ("Energia compensada",
+             "nas faturas dos consorciados, no mês seguinte ao da geração. As UCs são as dos rateios dos últimos 3 meses."),
+            ("Tarifa compensável e CUSD",
+             "tarifa da distribuidora no mês (TE + TUSD, com ICMS) e a fatura da distribuidora da usina."),
+            ("Valor pago",
+             "as faturas de arrendamento do locador lançadas no contas a pagar (Oracle)."),
+        ],
+        "nao_entra": [
+            ("Energia paga pelos consorciados.",
+             "O contrato remunera a energia compensada e paga, mas não há fonte do pago por UC. Usa-se a compensada, "
+             "então a inadimplência não é descontada e o devido tende a ficar para cima."),
+            ("O&M.",
+             "O contrato prevê o desconto, mas não achamos a fonte do valor. Entra como R$ 0, e o devido fica "
+             "acima do correto no valor do O&M."),
+            ("Data do pagamento.",
+             "O contas a pagar não traz a data, só se está paga. O prazo do contrato (dia 30 do mês seguinte) "
+             "não é validado, só o valor."),
+            ("Antecipação",
+             "(6 primeiros meses) fica fora da comparação."),
+        ],
+        "nota": "O status diz se o valor pago bate com a fórmula com essas premissas. Diferença não é prova de "
+                "erro no pagamento: é um ponto para conferir.",
         "aluguel_fixo_base": 233431.42,
         "tarifa_base_mwh": 1056.97,
         "itens": [
@@ -74,8 +100,16 @@ PARAMETROS = {
 TOLERANCIA_ESPELHO = 0.005  # 0,5%: acima disso o espelho da tela não bate com o que a view usou
 
 
-def _itens(cid):
-    return [{"rotulo": r, "valor": v, "de": d} for r, v, d in PARAMETROS.get(cid, {}).get("itens", [])]
+def _params(cid):
+    """O que a tela mostra do contrato: parâmetros, o que entra / não entra na conta e a nota."""
+    p = PARAMETROS.get(cid, {})
+    par = lambda pares: [{"destaque": d, "texto": t} for d, t in pares]  # noqa: E731
+    return {
+        "itens": [{"rotulo": r, "valor": v, "de": d} for r, v, d in p.get("itens", [])],
+        "entra": par(p.get("entra", [])),
+        "nao_entra": par(p.get("nao_entra", [])),
+        "nota": p.get("nota"),
+    }
 
 
 def _br(v):
@@ -166,7 +200,7 @@ def montar(linhas, validado_em=None):
         "contratos": ordem,
         "resumos": {cid: resumir(ls) for cid, ls in por_contrato.items()},
         "parametros": {
-            cid: {"itens": _itens(cid), "avisos": _conferir(cid, ls)}
+            cid: {**_params(cid), "avisos": _conferir(cid, ls)}
             for cid, ls in por_contrato.items()
         },
         "validado_em": validado_em or datetime.datetime.now().isoformat(timespec="seconds"),
@@ -215,7 +249,7 @@ def listar():
             {"id": cid, "acronimo": p.get("acronimo"), "nome": p.get("nome") or cid, "locador": p.get("locador")}
             for cid, p in PARAMETROS.items()
         ],
-        "parametros": {cid: _itens(cid) for cid in PARAMETROS},
+        "parametros": {cid: _params(cid) for cid in PARAMETROS},
     }
 
 

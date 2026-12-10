@@ -379,9 +379,8 @@ tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
 .ct-conta tr.ct-total td { border-top: 1px solid var(--muted); font-weight: 600; }
 .ct-conta .ct-nota { color: var(--muted); font-size: 12px; margin-top: 10px; }
 
-/* Aba Contratos: escopo da validação (o que entra e o que não entra na conta), sempre visível */
-.ct-escopo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin: 0 0 20px; padding: 14px 20px;
-  background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: 10px; }
+/* Aba Contratos: escopo da validação (o que entra e o que não entra na conta), dentro do painel recolhido de parâmetros */
+.ct-escopo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--border); }
 .ct-escopo h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .ct-escopo ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
 .ct-escopo li { margin-bottom: 4px; }

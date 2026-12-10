@@ -307,6 +307,27 @@ O que é preciso saber para ler certo:
 - **Histórico e "Em aberto" não mudam:** as colunas não entram em `CAMPOS_HISTORICO` (nem no export do
   Em aberto); é só da aba Faturas e do export dela, no fim das colunas.
 
+### Código de barras (aba Faturas - Usinas)
+
+Desde 09/12/2026 a aba traz o `Código de Barras` da nota, ao lado do `Fatura ID`, com clique para
+copiar. Vem da `V_MONITOR_NFF` (`CODIGO_DE_BARRAS`, 32ª coluna, a última); o app só repassa como
+**texto** — 47 dígitos não cabem em número, e o export grava texto para o Excel não arredondar.
+
+- **Só dígitos.** A view tira pontos, traços e espaços, e também o prefixo de banco no formato
+  `NNN-N` (seguido de espaço) que algumas faturas trazem (sem tirar, o número ficaria com 51 dígitos). Sobram só 47 (boleto
+  bancário) ou 48 (arrecadação); em 09/12/2026 eram 1.733 e 178 das 2.416 notas.
+- **É o código "oficial" da nota, não o da via exibida.** A nota com 2ª via no FattureWeb mostra a via
+  mais recente, que costuma ser uma recoleta do WEBCRAWLER sem código, PIX e total (46 de 66 notas
+  com 2ª via estavam sem código). A view usa o código da via exibida e, se ela não traz, o da via mais
+  recente da mesma nota que traga. Medido: a emissão é igual em todas as vias e nenhuma nota tem dois
+  códigos diferentes (20 de 20 iguais), então é o mesmo boleto. Só o código faz esse fallback: o
+  `Fatura ID`, o total e as datas seguem os da via exibida.
+- **Vazio = nenhuma via da nota tem código** na fonte (~1,4% das linhas, 15 notas com 2ª via). A tela
+  mostra `—`.
+- **Busca:** colar o código do boleto na caixa de busca da aba acha a nota.
+- **Histórico e "Em aberto" não mudam:** a coluna é só da aba Faturas e do export dela, no fim.
+- A regra e as travas (invariantes e monitores) estão em `tests/v_monitor_nff/README.md` do dbt.
+
 ### Fatura zerada: chegou, mas não há o que pagar
 
 Fatura com `Total Fatura` = 0 no FattureWeb não tem pagamento — e aparecia como "A pagar" para

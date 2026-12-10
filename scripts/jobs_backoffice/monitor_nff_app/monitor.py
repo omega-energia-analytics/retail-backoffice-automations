@@ -748,7 +748,7 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
     # ap_oracle_view ainda não expõe o status (degrau desligado em carregar_base) ou em
     # fixtures de teste montadas à mão — garantir a presença mantém o resto do fluxo igual.
     for c in ('STATUS_INSTALLMENT', 'DATA_STATUS_INSTALLMENT', 'FATURA_ID', 'TOTAL_DA_FATURA',
-              'FATURA_VALOR', 'STATUS_NFF', 'VENCIMENTO_FW', *COLS_GERACAO_VIEW):
+              'FATURA_VALOR', 'STATUS_NFF', 'VENCIMENTO_FW', 'CODIGO_DE_BARRAS', *COLS_GERACAO_VIEW):
         if c not in df_mes.columns:
             df_mes[c] = None
 
@@ -799,7 +799,7 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
         df_recent[['ACRONIMO','NOTA_FISCAL','DATA_REFERENCIA','DATA_CHEGADA','DATA_DE_PAGAMENTO',
                    'PAGAMENTO','UC','STATUS_INSTALLMENT','DATA_STATUS_INSTALLMENT',
                    'MES_REF_FW','_NFFS_MES','FATURA_ID','TOTAL_DA_FATURA','FATURA_VALOR',
-                   'STATUS_NFF', 'VENCIMENTO_FW', *COLS_GERACAO_VIEW]],
+                   'STATUS_NFF', 'VENCIMENTO_FW', 'CODIGO_DE_BARRAS', *COLS_GERACAO_VIEW]],
         on='ACRONIMO',
         how='left'
     )
@@ -889,6 +889,10 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
         df[saida] = pd.to_numeric(df[origem], errors='coerce')
     df['Saldo Inconsistente'] = df['SALDO_INCONSISTENTE'].map(
         lambda v: bool(v) if pd.notna(v) else None)
+    # [add 09/12/2026] Código de barras (pedido da Neiva), da NOTA: a view já entrega só dígitos
+    # (47 boleto / 48 arrecadação) e já resolve a via — o da exibida ou, se ela não traz, o da via
+    # mais recente da mesma nota que traga. Texto, nunca número: 47 dígitos não cabem em float.
+    df['Código de Barras'] = df['CODIGO_DE_BARRAS']
     # Colunas novas entram no FIM: consumidores existentes leem por nome, então a ordem antiga
     # segue intacta ('Fonte Pagamento' entrou pela mesma razão).
     cols = ['Projeto','ACRONIMO','Distribuidora','Dia','Forma Recebimento',
@@ -897,7 +901,7 @@ def montar_mes(df_merged, df_projetos, ano=None, mes=None, hoje=None):
              'Competência','Faturas no Mês','NFF Adicionais','Fatura ID','Total Fatura',
              'Valor Oracle','Divergência Valor','Fatura Zerada','NFF Cancelada',
              'Vencimento','Prazo Pagamento','Situação Prazo','Dias Prazo','Vence Logo','Valor Fatura',
-             'Mês Geração', *SAIDA_KWH.values(), 'Saldo Inconsistente']
+             'Mês Geração', *SAIDA_KWH.values(), 'Saldo Inconsistente', 'Código de Barras']
     df_out = df[cols]
 
     # sanitiza NaN/NaT -> None pra JSON válido

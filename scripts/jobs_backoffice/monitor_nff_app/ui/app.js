@@ -385,6 +385,10 @@ function faturaCols() {
     { key: 'Competência', label: 'Compet.', render: v => v || '—' },
     { key: 'Dias Restantes', label: 'Dias Rest.' },
     { key: 'Fatura ID', label: 'Fatura ID', render: v => copyCell(v) },
+    // Código de barras da NOTA, só dígitos (47 boleto / 48 arrecadação), pronto pra colar no banco.
+    // A view já resolve a via: o da exibida ou, se ela não traz, o da via mais recente da mesma nota.
+    // Fica vazio quando nenhuma via da nota tem (~1,4% das notas do painel).
+    { key: 'Código de Barras', label: 'Código de Barras', render: v => copyCell(v) },
     { key: 'Total Fatura', label: 'Total Fatura', render: v => v == null ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) },
     // Valor que o Oracle tem pra MESMA nota. "Pago" vem do Oracle e "Total Fatura" do
     // FattureWeb, então quando os dois não batem o painel dava a entender que o total do FW
@@ -1415,7 +1419,8 @@ function applyFilters() {
     if (pago === 'zerada' && (f.Pago || !f['Fatura Zerada'])) return false;
     if (prazo === 'vence-logo' ? !f['Vence Logo'] : (prazo && f['Situação Prazo'] !== prazo)) return false;
     if (txt) {
-      const blob = `${f.Projeto} ${f.ACRONIMO} ${f.Distribuidora} ${f.NFF ?? ''} ${f.UC ?? ''}`.toLowerCase();
+      // o código de barras entra na busca: colar o do boleto acha a nota
+      const blob = `${f.Projeto} ${f.ACRONIMO} ${f.Distribuidora} ${f.NFF ?? ''} ${f.UC ?? ''} ${f['Código de Barras'] ?? ''}`.toLowerCase();
       if (!blob.includes(txt)) return false;
     }
     return true;
@@ -1779,6 +1784,8 @@ function exportarFaturas() {
     'Saldo Acumulado Manual (kWh)': f['Saldo Acumulado Manual (kWh)'],
     'Crédito Disponível (kWh)': f['Crédito Disponível (kWh)'],
     'Saldo Inconsistente': f['Saldo Inconsistente'] == null ? null : (f['Saldo Inconsistente'] ? 'Sim' : 'Não'),
+    // 47/48 dígitos como TEXTO (o Excel arredondaria um número de 47 dígitos); coluna nova entra no fim
+    'Código de Barras': f['Código de Barras'],
     // anotações da equipe (compartilhadas pelo SharePoint) — coluna nova entra no fim
     'Observações': obsParaExcel(f)
   }));

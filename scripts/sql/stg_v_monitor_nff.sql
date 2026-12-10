@@ -17,6 +17,10 @@
 -- sao da USINA no mes (usinas_geracao), nao da nota: vem na nota que a usinas_geracao escolheu para
 -- o par usina/mes e fica nula nas notas do suplemento. So a aba Faturas - Usinas as exibe.
 --
+-- CODIGO_DE_BARRAS (09/12/2026, pedido da Neiva): a ultima coluna e da NOTA, so digitos (47 = boleto,
+-- 48 = arrecadacao). E o da via exibida; se ela nao traz codigo, o da via mais recente da mesma nota
+-- que traga (a recoleta do WEBCRAWLER costuma vir sem). So a aba Faturas - Usinas a exibe.
+--
 -- ORDER BY porque a ordem das linhas aparece no painel: é a ordem da lista 'NFF Adicionais'.
 -- Âncora antes do suplemento, como no concat antigo.
 SELECT
@@ -50,6 +54,7 @@ SELECT
     CONSUMO_USINA_KWH_MANUAL,
     SALDO_ACUMULADO_KWH_MANUAL,
     CREDITO_DISPONIVEL_KWH,
-    SALDO_INCONSISTENTE
+    SALDO_INCONSISTENTE,
+    CODIGO_DE_BARRAS
 FROM RETAIL_PROD.BACKOFFICE.V_MONITOR_NFF
 ORDER BY FONTE DESC, ACRONIMO, DATA_CHEGADA, NOTA_FISCAL

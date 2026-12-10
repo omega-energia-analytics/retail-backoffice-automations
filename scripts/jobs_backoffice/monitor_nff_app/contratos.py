@@ -24,10 +24,15 @@ COLUNAS = [
     "FATURADO_COM_COMPENSACAO", "RECEBIDO_CONSORCIADOS", "STATUS_VALIDACAO", "OBSERVACOES",
 ]
 
+# Colunas opcionais: número, data de criação e valor de cada fatura do contas a pagar do mês (listas alinhadas,
+# separadas por "; "). Servem para conferir o pago no Oracle. Se a view do PROD ainda não as tiver (a promoção do
+# dbt vem antes do app), a leitura segue e elas ficam vazias; as de COLUNAS continuam obrigatórias.
+COLUNAS_OPCIONAIS = ["FATURAS_AP_NUMEROS", "FATURAS_AP_CRIACAO", "FATURAS_AP_VALORES"]
+
 # Um contrato por validação (o escolhido no seletor). %s = CONTRATO_ID, via bind do conector.
+# SELECT * porque as colunas são lidas pelo NOME (ver linha_de), não pela posição.
 SQL = (
-    "SELECT " + ", ".join(COLUNAS) +
-    " FROM RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO WHERE CONTRATO_ID = %s ORDER BY MES_GERACAO"
+    "SELECT * FROM RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO WHERE CONTRATO_ID = %s ORDER BY MES_GERACAO"
 )
 
 # A view recalcula a cada consulta (lê a V_PNL_GD, que é pesada): ~15-20 s com o warehouse livre.
@@ -172,9 +177,18 @@ def _valor(v):
     return v
 
 
-def linha_de(registro):
-    """Uma linha da view (tupla na ordem de COLUNAS) -> dict pronto para a tela."""
-    return {c: _valor(v) for c, v in zip(COLUNAS, registro)}
+def linha_de(registro, nomes=None):
+    """Uma linha da view -> dict pronto para a tela.
+
+    Sem `nomes`, a tupla vem na ordem de COLUNAS. Com `nomes` (cursor.description), as colunas são lidas pelo nome:
+    falta de uma de COLUNAS é erro claro; falta de uma de COLUNAS_OPCIONAIS só deixa o campo vazio."""
+    if nomes is None:
+        return {c: _valor(v) for c, v in zip(COLUNAS, registro)}
+    por_nome = dict(zip(nomes, registro))
+    faltam = [c for c in COLUNAS if c not in por_nome]
+    if faltam:
+        raise RuntimeError(f"A view V_VALIDACAO_CONTRATO não traz as colunas esperadas: {', '.join(faltam)}.")
+    return {c: _valor(por_nome.get(c)) for c in COLUNAS + COLUNAS_OPCIONAIS}
 
 
 def resumir(linhas):
@@ -256,10 +270,11 @@ class ContratosService:
             cur = self._conexao().cursor()
             cur.execute(SQL, (contrato_id,), timeout=TIMEOUT_S)
             registros = cur.fetchall()
+            nomes = [d[0].upper() for d in cur.description]
         except Exception as e:
             self._resetar_conexao()
             raise RuntimeError(_mensagem_de_erro(e)) from e
-        return montar([linha_de(r) for r in registros])
+        return montar([linha_de(r, nomes) for r in registros])
 
 
 def listar():

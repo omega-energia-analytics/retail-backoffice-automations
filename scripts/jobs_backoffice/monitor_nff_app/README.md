@@ -667,8 +667,10 @@ performance → CUSD → O&M → devido → pago → diferença).
   Mês que não entra na comparação (antecipação, aguardando compensação, sem fatura) mostra traço (—) com o motivo no
   tooltip, em vez de um devido ou uma diferença que induziria a erro; o devido some só quando a compensada está incompleta.
   A conta do mês tem a coluna "De onde vem" (o CUSD aponta para o Total Fatura da aba Faturas - Usinas) e uma "prova real"
-  só com soma e subtração, em cima dos números da própria view. O número da fatura do contas a pagar ainda não está na
-  view: conferir o pago exige buscar no Oracle pela descrição "Mês ref."; se pedirem, é coluna nova no dbt.
+  só com soma e subtração, em cima dos números da própria view. A linha do pago lista cada fatura do contas a pagar
+  (número, data de criação e valor) para buscar no Oracle; vem das colunas `FATURAS_AP_NUMEROS/_CRIACAO/_VALORES` da view
+  (listas alinhadas, separadas por "; "). São opcionais no app: as colunas são lidas pelo nome, e com a view do PROD ainda
+  sem elas a tela funciona e só não lista as faturas. O export ganha a coluna "Nº das faturas no AP".
 - **"Atualizar" do topo e o auto-atualizar não fazem nada nesta aba** (só avisam): a leitura é sempre
   pelo botão Validar.
 

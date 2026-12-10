@@ -1295,6 +1295,17 @@ function ctAplicarFiltros() {
   renderTable('tbl-ct', state.ct.filtradas, ctCols(), ctRowClass);
 }
 
+// Faturas do contas a pagar do mês, das três listas alinhadas da view ("a; b" em cada uma) -> [{numero, criada, valor}]
+function ctFaturasAp(l) {
+  const lista = v => (v ? String(v).split('; ') : []);
+  const nums = lista(l.FATURAS_AP_NUMEROS), datas = lista(l.FATURAS_AP_CRIACAO), vals = lista(l.FATURAS_AP_VALORES);
+  return nums.map((n, i) => ({
+    numero: n,
+    criada: datas[i] ? datas[i].split('-').reverse().join('/') : '—',
+    valor: vals[i] == null ? null : Number(vals[i])
+  }));
+}
+
 // A conta do mês passo a passo, só com os números que a view devolveu (o app não refaz a conta).
 // A 3ª coluna diz de onde cada número vem, para quem for conferir fora da tela ("prova real").
 function ctRenderConta() {
@@ -1312,6 +1323,12 @@ function ctRenderConta() {
   const faturas = l.N_FATURAS_AP ? ` (${l.N_FATURAS_AP} fatura${l.N_FATURAS_AP > 1 ? 's' : ''})` : '';
   const fora = !ctComparado(l) && CT_SEM_COMPARACAO[l.STATUS_VALIDACAO]
     ? `<p class="ct-nota">Este mês não entra na comparação: ${esc(CT_SEM_COMPARACAO[l.STATUS_VALIDACAO])}</p>` : '';
+  const fat = ctFaturasAp(l);
+  const fonteAp = fat.length
+    ? `Contas a pagar (Oracle), fatura${fat.length > 1 ? 's' : ''} com "Mês ref. ${mes}" na descrição, menos o cancelado. ` +
+      `Para conferir, busque o número no Oracle:<br>` +
+      fat.map(f => `<strong>${esc(f.numero)}</strong> · criada em ${esc(f.criada)} · ${ctBrl(f.valor)}`).join('<br>')
+    : `Contas a pagar (Oracle): faturas do ${loc} com "Mês ref. ${mes}" na descrição, menos o cancelado`;
   const prova = ctDevidoValido(l)
     ? `<div class="ct-prova"><strong>Prova real, só com soma e subtração:</strong><br>` +
       `devido = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
@@ -1339,7 +1356,7 @@ function ctRenderConta() {
     lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
         'Fixo + parcela − CUSD − O&M (Anexo II do contrato)', 'ct-total') +
     lin(`Pago ao ${loc}${faturas}`, ctBrl(l.PAGO_SUNO),
-        `Contas a pagar (Oracle): faturas do ${loc} com "Mês ref. ${mes}" na descrição, menos o cancelado`) +
+        fonteAp) +
     lin('Diferença (pago − devido)', `${ctBrl(l.DIFERENCA_RS)} (${ctPct(l.DIFERENCA_PCT)})`,
         'Positivo = pagou a mais que a fórmula; negativo = pagou a menos', 'ct-total') +
     lin('Energia que o valor pago pressupõe (MWh)', ctNum(l.ENERGIA_IMPLICITA_MWH, 1),
@@ -1496,6 +1513,7 @@ function exportarContratos() {
     'Aluguel devido sobre a injetada (R$)': l.ALUGUEL_DEVIDO_INJETADA,
     [`Pago ao ${ctLocador()} (R$)`]: l.PAGO_SUNO,
     'Faturas no AP': l.N_FATURAS_AP,
+    'Nº das faturas no AP': l.FATURAS_AP_NUMEROS,
     'Diferença (R$)': l.DIFERENCA_RS,
     'Diferença (%)': l.DIFERENCA_PCT == null ? null : Math.round(l.DIFERENCA_PCT * 1000) / 10,
     'Energia implícita (MWh)': l.ENERGIA_IMPLICITA_MWH,

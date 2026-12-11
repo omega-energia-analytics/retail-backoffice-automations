@@ -17,9 +17,12 @@ significa que ela não chegou**. Significa que ela chegou por um caminho que a f
 enxerga, ou que o número da nota está escrito diferente nas duas pontas, ou que o pagamento entrou
 por outra porta do Oracle. Quase toda a regra que monta a base é sobre isso. Desde 07/12/2026 ela
 mora no dbt, na view `V_MONITOR_NFF` (ver *Fontes de dados*), e o [`monitor.py`](monitor.py) ficou
-com a regra do painel. O porquê de cada regra, com números de casos reais, continua em
-[`tests/README.md`](tests/README.md). **Leia esse arquivo antes de mexer na lógica**, aqui ou no
-dbt; aqui está a arquitetura, a operação e as decisões de projeto.
+com a regra do painel. O porquê de cada regra, com números de casos reais, estava no
+`tests/README.md` do app, que saiu do repositório junto com a pasta de testes em 09/12/2026 (ver
+*Limitações conhecidas*, no fim). **Leia esse arquivo, no histórico do git, antes de mexer na
+lógica**, aqui ou no dbt. Aqui estão a arquitetura, a operação e as decisões de projeto; o
+funcionamento técnico, módulo a módulo, e o que fazer quando algo quebra estão no
+[`DOCUMENTACAO_TECNICA.md`](DOCUMENTACAO_TECNICA.md).
 
 ## Arquitetura
 
@@ -36,6 +39,9 @@ resumo.py   → contagem do mês (cards do Dashboard) e texto do "Resumo do dia"
 anotacoes.py → anotações por fatura, compartilhadas pelo SharePoint (um JSON imutável por evento)
 quick_invoices.py → tela "QuickInvoices - Usinas": busca, classifica e envia à planilha ADFDI
               (reaproveita scripts/app/create_quick_invoices.py — ver a seção própria abaixo)
+contratos.py → aba Contratos: lê a V_VALIDACAO_CONTRATO (aluguel do contrato SUNO/Itabira) em
+              segundo plano; os parâmetros do contrato são um espelho manual do dbt (PARAMETROS)
+documentacao.py → aba Documentações: texto fixo de cada contrato, sem Snowflake
 ui/         → HTML/CSS/JS servidos localmente (sem framework, sem build, sem CDN)
 parceiros.py → tela "Faturas Parceiro" (planilha de contratos): DESLIGADA no menu desde 09/12/2026
               (não está em uso). O código segue todo no lugar; para religar, descomente o botão
@@ -45,6 +51,22 @@ parceiros.py → tela "Faturas Parceiro" (planilha de contratos): DESLIGADA no m
 Não há servidor nem porta: o `pywebview` embute o WebView do sistema e o JS chama Python direto via
 `window.pywebview.api.<método>`. Por isso **não existe passo de build para a UI** — editar
 `ui/app.js` e reabrir o app já reflete.
+
+### Abas
+
+| Aba (menu) | De onde vem | Estado |
+|---|---|---|
+| Dashboard | base cacheada (`V_MONITOR_NFF`) | ativa |
+| Faturas - Usinas | a mesma base, recortada pelo mês de chegada | ativa |
+| Em aberto - Usinas | a mesma base, janela de meses (vencidas e a vencer) | ativa |
+| QuickInvoices - Usinas | `MONITORAMENTO_CUSD_NOVO_PIPE`, Oracle, logs do SharePoint e Excel (ADFDI) | ativa |
+| Contratos | `V_VALIDACAO_CONTRATO`, só ao clicar em Validar | ativa (10/12/2026) |
+| Documentações | texto fixo em `documentacao.py` | ativa (10/12/2026) |
+| Faturas Parceiro | planilha de contratos dos parceiros | desligada desde 09/12/2026 |
+| Histórico | SQLite local | desligada desde 10/12/2026 (o log segue sendo gravado) |
+| NFFs, Processar Excel | SQLite local / planilha ADFDI | fora do menu (botões comentados no `index.html`) |
+
+Religar uma aba desligada é descomentar o botão em `ui/index.html`; o código segue no lugar.
 
 ### Fontes de dados
 
@@ -88,6 +110,10 @@ servindo outros jobs.
 Há ainda uma 2ª leitura, só informativa: `_ler_carga_fw` pega o `MAX(UPLOADED_AT)` dos últimos 7
 dias na `CONSUME_PROD.FATTUREWEB.CONSUMPTION_BILL_HISTORY_API` para o selo "última carga do
 FattureWeb" (UTC convertido para BRT). Falhou, o selo some e o monitor segue.
+
+A aba **Contratos** é uma leitura à parte: `RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO`, só quando se
+clica em Validar, por uma conexão própria (`contratos.ContratosService`, que usa
+`utils.src_usinas.initialize_snowflake_connection`). Não passa pelo cache da base nem pelo `carregar_base()`.
 
 A view não filtra data: a base vem inteira e o recorte de mês é feito em memória (ver cache, abaixo).
 A carga leva ~13–16 s no `SERENA_WH_XS` (medido sem cache de resultado em 07/12/2026; as 4 queries
@@ -278,7 +304,7 @@ lançada no Oracle sai com as duas colunas vazias, não como divergência do tot
 O `Valor Oracle` depende do **2º passe de chave**, não só do merge exato: NFF com zero à esquerda
 (`047744547` no monitoramento, `47744547` no Oracle) não casa no merge, e sem completar o valor
 nesse passe ela aparecia paga com o valor em branco. O passe do valor é uma chamada **separada** da
-do pagamento — ver a seção correspondente do [`tests/README.md`](tests/README.md), que explica por
+do pagamento — ver a seção correspondente do `tests/README.md` (no histórico do git), que explica por
 que juntá-los quebraria o resgate de pagamento do GO-MNU-01. Desde 07/12/2026 o passe é a etapa
 `stg_12_chave_normalizada` do dbt, com a mesma separação.
 
@@ -531,8 +557,8 @@ Decisões que não são óbvias:
 - Os exports de Faturas e Em aberto ganham a coluna **Observações** (no fim) com autor, data e texto.
 
 O serviço (`AnotacoesService`) recebe token, upload e download por injeção; os testes
-(`tests/test_anotacoes.py`) simulam o SharePoint com um dict e duas "máquinas" (duas pastas locais).
-**O que a suíte não cobre:** a escrita real na pasta nova do SharePoint (a permissão do app já vale
+(`tests/test_anotacoes.py`, no git antes de 09/12/2026) simulavam o SharePoint com um dict e duas "máquinas" (duas pastas locais).
+**O que os testes nunca cobriram:** a escrita real na pasta nova do SharePoint (a permissão do app já vale
 para `log_quickinvoices`, no mesmo drive, mas a pasta nova só passa a existir no primeiro envio — teste
 salvando uma anotação e conferindo o arquivo no SharePoint antes de divulgar).
 
@@ -551,8 +577,10 @@ de pagamento e valores batam com este painel por construção. Consequências pa
   `DATA_INVOICE` de propósito: completar `DATA_INVOICE` moveria faturas de mês na cascata.
 - Renomear ou remover coluna da `V_MONITOR_NFF` quebra o painel e a aba KPIs. O
   `stg_v_monitor_nff.sql` lista as colunas, então a falha é na carga (erro claro), não coluna vazia;
-  e dois testes conferem que o SELECT traz tudo o que se lê: `test_sql_da_view_traz_todas_as_colunas_que_o_app_usa`
-  (painel) e `test_colunas_do_kpi_estao_no_select_da_v_monitor_nff` (`COLUNAS_ESPERADAS` do `kpis.py`).
+  e um teste (`test_colunas_do_kpi_estao_no_select_da_v_monitor_nff`, em
+  `scripts/jobs_backoffice/tests/test_kpis_cusd.py`) confere que o SELECT traz as colunas do KPI
+  (`COLUNAS_ESPERADAS` do `kpis.py`). O teste equivalente do painel saiu com a pasta de testes do app:
+  ao mexer nas colunas, confira à mão que o `.sql` traz tudo o que `monitor.py` e `app.js` leem.
 
 ### QuickInvoices - Usinas: o notebook dentro do monitor, em dois passos
 
@@ -610,7 +638,7 @@ Decisões que não são óbvias:
 - O envio grava o log do KPI (`registrar_run`) com `origem: monitor_nff` nos parâmetros, e a tela
   mostra se o log ficou `ok`, `pendente` (sobe no próximo envio) ou `falhou` (a NFF contaria como manual).
 
-Teste manual (o que a suíte não cobre — Snowflake, SharePoint e Excel): buscar 30 dias e conferir
+Teste manual (Snowflake, SharePoint e Excel): buscar 30 dias e conferir
 que as contagens fecham com o Oracle; enviar **3 linhas para uma cópia** da planilha (apontar
 `MONITOR_NFF_ARQUIVO_EXCEL`) e checar a aba `NFFs`. Não teste o envio na planilha em uso: ele grava
 log de verdade e suja o KPI 1.
@@ -647,8 +675,9 @@ performance → CUSD → O&M → fórmula → piso → devido → pago → difer
 - **Status:** `OK` (até 5% de diferença), `Atenção` (5–15%), `Divergente` (> 15%), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura
   no AP` / `Sem dado` (ainda não dá para comparar). Totais e % do card "Avaliados" somam só os meses
   OK/Atenção/Divergente.
-- **Conferido contra o PDF assinado do contrato (10/12/2026):** aluguel fixo, tarifa base, meta, fórmula,
-  início, defasagem e prazo de pagamento batem. Os textos do painel citam as cláusulas e listam o que o
+- **Conferido contra o PDF assinado do contrato (10/12/2026):** aluguel fixo, meta, fórmula,
+  início, defasagem e prazo de pagamento batem. A conta segue a planilha de conferência do backoffice e não
+  a tarifa do Anexo II (ver "Alinhado à planilha", abaixo). Os textos do painel citam as cláusulas e listam o que o
   contrato prevê e a validação não cobre: O&M (cl. 3.1 ix, valor fora do contrato), saldo da antecipação
   (cl. 2.13), ajuste da meta após 12 meses (Anexo I), compensação de performance entre meses (cl. 2.4.1) e
   o relatório mensal de pagamentos dos consorciados (Anexo II, 2.5), que seria a fonte da energia paga.
@@ -660,7 +689,7 @@ performance → CUSD → O&M → fórmula → piso → devido → pago → difer
   não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do pagamento, então só o
   valor é validado, não o prazo. O painel abre sozinho se houver aviso de
   parâmetros desatualizados. Se a view passar a ter alguma dessas fontes, atualize `PARAMETROS` e esta lista.
-- **Leitura sem margem para engano (10/12/2026):** a legenda "Como ler" fica acima da tabela (devido = fórmula, pago = contas
+- **Leitura sem margem para engano (10/12/2026):** a legenda "Como ler" fica acima da tabela (devido = o maior entre a fórmula e o piso, pago = contas
   a pagar, diferença = pago − devido, positivo = pagou a mais; só a compensada entra na conta, a injetada é referência).
   Mês que não entra na comparação (aguardando compensação, sem fatura) mostra traço (—) com o motivo no
   tooltip, em vez de um devido ou uma diferença que induziria a erro; o devido some só quando a compensada está incompleta.
@@ -683,9 +712,22 @@ performance → CUSD → O&M → fórmula → piso → devido → pago → difer
     opcionais) e o export traz as duas colunas novas.
   - **AP:** a competência de cada fatura é o mês anterior ao da criação (a descrição trocou de convenção em jun/26); uma
     fatura lançada fora do mês fica fixada à mão no `stg_03` (observação "mês fixado à mão").
-  - **Em aberto:** a energia compensada. A planilha usa números digitados (de uma fonte que não temos) 10 a 55 MWh acima
-    do PNL em vários meses; é a principal origem das divergências que sobram.
+  - **Em aberto: a energia compensada (análise de 11/12/2026).** A coluna que a Neiva digita vem do relatório de
+    geração compartilhada da CEMIG (consumo das UCs recebedoras menos a disponibilidade por classe, somado pelo mês
+    de uso, que é o mês referência). Esse relatório chega por arquivo e **não está no Snowflake**: a
+    `BACKOFFICE.DEMONSTRATIVO_CEMIG` só existe no RETAIL_DEV, com uma carga de 12/01/2026, e a ingestão (lambda no
+    repo `retail-backoffice`, pasta de inputs manuais do SharePoint) nunca virou rotina. De jul a set/26 o PNL fecha
+    com o relatório UC a UC (diferença líquida de ~0,3 MWh), então conceito e mês estão certos. Divergem dez/25 a
+    jun/26 (PNL 10 a 15% abaixo; causa não achada) e out/26 (14 das 15 UCs que a CEMIG ainda compensa tiveram churn
+    em set/26 e o PNL as zera: ~21 MWh). Perguntas enviadas à Neiva em 11/12/2026; enquanto ela não responder,
+    nada muda no dbt. É a principal origem das divergências que sobram.
   Exige promover antes a view do dbt.
+- **Manutenção (reajuste e virada de ano).** Os meses novos entram sozinhos: a view limita por `CURRENT_DATE()` e o
+  app lê tudo, sem filtro de ano. O que **não** é automático: (1) o reajuste do aluguel fixo (cláusula 2.6: segue o
+  reajuste tarifário B1/B3 da ANEEL) é digitado por mês em `stg_02b_contrato_reajuste_fixo`, no dbt, e espelhado em
+  texto em `PARAMETROS` e num tooltip do `app.js`; sem linha nova o dbt assume reajuste zero e o devido fica
+  menor que o real; (2) a meta de 368 MWh (`stg_02`) pode mudar por aditivo depois de 12 meses; (3) a fatura de
+  jun/26 está com o mês fixado à mão no `stg_03`.
 - **Andamento do Validar (10/12/2026):** a leitura não bloqueia mais a tela numa bolinha. `contratos_validar_iniciar`
   dispara a consulta em segundo plano (`execute_async` do conector, numa thread), `contratos_validar_status` devolve o
   andamento (a tela pergunta a cada 1 s, sem consultar o banco) e `contratos_validar_cancelar` cancela a consulta no
@@ -784,7 +826,7 @@ a maior parte no dbt) e todas com chance de voltar:
 2. **Competência ≠ emissão ≠ lançamento contábil ≠ chegada.** São quatro datas diferentes, e qual
    usar depende da pergunta. O painel recorta o mês pela **chegada**; as cascatas que a definem
    estão na `stg_07_faturas_cruzadas` (âncora) e na `stg_10_suplemento_fw` (suplemento), e o porquê
-   na seção correspondente do [`tests/README.md`](tests/README.md).
+   na seção correspondente do `tests/README.md` (no histórico do git).
 3. **A NFF passa por float em algum ponto** do caminho, então a mesma nota aparece como
    `42937901`, `42937901.0` e `042937901`. Chave de merge normalizada resolve: no dbt é a macro
    `nf_key`; aqui o `_nf_key` (mesma regra) segue servindo a tela do Quick Invoices e os KPIs. A NFF
@@ -829,6 +871,7 @@ compilado do modelo (`dbt compile -s v_monitor_nff`) até o CTE da etapa.
 | `arquivo_excel` | `MONITOR_NFF_ARQUIVO_EXCEL` | `~/Faturas Oracle/CreateQuickInvoices.xlsm` |
 | `db_path` | `MONITOR_NFF_DB_PATH` | `~/Faturas Oracle/controle_nff.db` |
 | `pasta_anotacoes` | `MONITOR_NFF_PASTA_ANOTACOES` | `~/Faturas Oracle/anotacoes_monitor_nff/` |
+| `arquivo_contratos` | `MONITOR_NFF_ARQUIVO_CONTRATOS` | `faturamento_parceiros/contratos completos.xlsx` (só a aba Faturas Parceiro, desligada) |
 | `aba` | `MONITOR_NFF_ABA` | `NFFs` |
 | `header_linha` | `MONITOR_NFF_HEADER_LINHA` | `7` |
 
@@ -861,7 +904,7 @@ commite o `.spec`.
   (`stg_cusd_invoices_suplemento.sql`).
 - **O de/para por endereço cobre a virada de UC da CPFL** (padrão ANEEL, competência 06/2026;
   etapa `stg_09` do dbt) porque nenhuma tabela de de-para serve; todas foram verificadas e estão vazias (a tabela com o
-  levantamento está no `tests/README.md`). Se a CPFL mudar o endereço cadastrado, esse resgate cai.
+  levantamento estava no `tests/README.md`, no histórico do git). Se a CPFL mudar o endereço cadastrado, esse resgate cai.
 - **Pagamento do degrau 3 (parcela) tem data aproximada** (`UPDATED_AT_PAYMENTS` da
   `V_AP_ORACLE_NOVO_PIPE`, não a data real do pagamento; a view nova não tem o `UPDATED_AT` da
   parcela que o legado usava, ~5% de divergência medida em 09/09/2026). A coluna `Fonte Pagamento` = `ORACLE_INSTALLMENT` é o que sinaliza isso — não trate
@@ -877,7 +920,9 @@ commite o `.spec`.
   aba (ver *Geração da usina no mês*).
 - **A 2ª via do FattureWeb ainda não aparece no painel.** A view já traz `OUTRAS_VIAS_FW` (as
   outras faturas da mesma nota), mas o `montar_mes` não a exibe.
-- **`api.py` e `main.py` não têm teste** (camada pywebview/bootstrap). O `carregar_base()` é testado
-  com um conector falso (leitura, tipagem e o erro de permissão); a regra da base é testada no dbt,
-  pela suíte da view. A regra do painel foi extraída para funções puras justamente para ser testável
-  sem rede.
+- **O app não tem testes automatizados.** A pasta `tests/` (README + 7 arquivos de teste) saiu do repo em
+  09/12/2026, na commit `e8be45d`, junto com a do monitor de faturas; sobram só os testes dos KPIs, em
+  `scripts/jobs_backoffice/tests/`. A regra da base é testada no dbt, pela suíte da view. A regra do painel
+  (`montar_mes` e afins) segue escrita como funções puras, que não precisam de rede: se a suíte voltar, é por aí.
+  Para recuperar o que existia: `git show e8be45d^:scripts/jobs_backoffice/monitor_nff_app/tests/README.md`
+  (o racional de cada regra, com números de casos reais) e os `test_*.py` no mesmo caminho.

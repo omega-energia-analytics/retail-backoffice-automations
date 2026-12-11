@@ -10,6 +10,8 @@ em **uma linha por mês + distribuidora + tipo de pessoa**. As regras de cada co
 view e resumidas no catálogo de [`indicadores.py`](indicadores.py) (é o texto do ícone ⓘ de cada card).
 A única leitura fora dela é a **lista de ordens do card Cadastro divergente** (botão de exportar), de uma
 segunda view, só no clique: ver [Decisões de projeto](#decisões-de-projeto).
+O funcionamento técnico (módulos, fluxo, operação e o que fazer quando quebra) está no
+[`DOCUMENTACAO_TECNICA.md`](DOCUMENTACAO_TECNICA.md).
 
 ## Rodar
 
@@ -32,7 +34,10 @@ cd scripts\jobs_backoffice\monitor_faturas_app
   (`SF_ACCOUNT`, `SF_USERNAME`, `SF_WAREHOUSE`...). O navegador abre na primeira consulta.
 - `MONITOR_FATURAS_WAREHOUSE=<nome>` usa outro warehouse só neste app (o padrão do `.env` vive com fila).
 - `MONITOR_FATURAS_DEBUG=1` abre o DevTools do WebView.
-- Testes (sem Snowflake): `..\..\..\.venv\Scripts\python.exe -m pytest tests`
+- **Sem testes automatizados no repo.** A pasta `tests/` saiu em 09/12/2026 (commit `e8be45d`, junto com a do
+  monitor de NFF). As regras seguem escritas como funções puras (`indicadores.py`, `ordens.py`, `resumo.py`,
+  `planilha.py`), que não precisam de rede. Para recuperar os testes antigos:
+  `git show e8be45d^:scripts/jobs_backoffice/monitor_faturas_app/tests/<arquivo>`.
 
 ## Telas
 
@@ -74,7 +79,8 @@ ui/            → HTML/CSS/JS sem framework, sem build, sem CDN (gráficos em S
 `indicadores.mes_a_mes` devolve a linha inteira de cada mês, e a Evolução é um recorte dela (uma coluna).
 As duas compartilham a mesma janela e a mesma regra de buraco: mês sem linha vem nulo, não some.
 
-A view inteira são ~420 linhas e ~9 s de consulta (04/12/2026). Ela vem **uma vez** para o cache, e
+A view inteira são ~1.100 linhas (grão por tipo de pessoa) e ~22 s de consulta (medido em 11/12/2026 no
+`SERENA_WH_XS`; eram ~420 linhas e ~9 s em 04/12/2026, antes do tipo). Ela vem **uma vez** para o cache, e
 trocar mês, distribuidora ou tela é recorte em memória (~0,1 s). Só o botão **Atualizar** volta ao
 Snowflake. A `Api` tem uma trava: o pywebview atende cada chamada numa thread, e sem ela duas telas
 pedindo dados na abertura disparariam dois logins.
@@ -314,8 +320,11 @@ de um jeito (`indicadores.agregar`):
 - **Cards com linhas extras** (`extras` no catálogo): os de compensação trazem, sob o valor e a variação,
   o ticket médio, o consumo por fatura e o % da energia faturada. Entram no Detalhe, na Evolução e no
   Excel, e o card ainda abre a evolução do indicador principal.
-- **Colunas explícitas no `.sql`** e o teste `test_catalogo_cobre_a_sql`: coluna renomeada na view
-  quebra com erro; coluna nova não some calada, porque o teste exige rótulo e card para ela.
+- **Colunas explícitas no `.sql`**: coluna renomeada na view quebra com erro. Coluna nova na view não aparece
+  no app até entrar no `.sql` **e** no catálogo (`COLUNAS` e `CARDS` em `indicadores.py`). O teste que cobrava
+  isso (`test_catalogo_cobre_a_sql`) saiu do repo em 09/12/2026, então a conferência agora é manual: toda
+  coluna do `SELECT` precisa de rótulo (ou estar em `APOIO`) e toda coluna do catálogo precisa estar em algum
+  card.
 - **Cores validadas, não escolhidas no olho.** Port em Python das contas do `validate_palette.js`
   (contraste WCAG e ΔE OKLab com simulação de daltonismo) contra o fundo do card `#2B2B2B`. O Coral
   Escuro oficial (`#D23532`) tem contraste 2,9 no fundo escuro e reprova como texto, então a variação
@@ -343,11 +352,11 @@ de um jeito (`indicadores.agregar`):
 - **Acesso da Eli**: leitura na `RETAIL_PROD.BACKOFFICE.V_MONITOR_FATURAS` e uso de um warehouse. O app
   lê PROD desde 04/12/2026 (antes, `RETAIL_DEV`); trocar de banco é editar só o `FROM` do
   `scripts/sql/stg_monitor_faturas.sql`.
-- **Custo médio por kWh e energia não faturada: prontos no DEV, falta promover a view.** A Eli respondeu
-  em 09/12/2026 (custo = valor pago ÷ consumo da UC; não faturada = custo de disponibilidade; % sobre a
-  injetada). O app já pede as 3 colunas novas (`KWH_ENERGIA_NAO_FATURADA`, `VALOR_PAGO_COM_CONSUMO`,
-  `KWH_CONSUMO_PAGAS`) e **a view de `RETAIL_PROD` ainda não as tem**: commitar e promover o dbt
-  **antes** de subir o app, ou ele falha com "invalid identifier" ao abrir.
+- **Custo médio por kWh e energia não faturada: já em `RETAIL_PROD`.** A Eli respondeu em 09/12/2026 (custo
+  = valor pago ÷ consumo da UC; não faturada = custo de disponibilidade; % sobre a injetada). A view de PROD
+  já traz as 3 colunas novas (`KWH_ENERGIA_NAO_FATURADA`, `VALOR_PAGO_COM_CONSUMO`, `KWH_CONSUMO_PAGAS`; 36
+  colunas no total, conferido em 11/12/2026), então o app abre normalmente. Vale para as próximas mudanças:
+  **promover o dbt antes de subir o app**, ou ele falha com "invalid identifier" ao abrir.
 - **Promoção**: as duas views estão em `RETAIL_PROD` e foram validadas lá em 09/12/2026 (o grão por tipo e
   as colunas novas; a lista de ordens, que fecha com o card em todo mês e recorte). Para testar uma mudança
   de view antes de promovê-la, troque o `FROM` do `.sql` correspondente para `RETAIL_DEV` e volte antes

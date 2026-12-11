@@ -30,7 +30,7 @@ COLUNAS = [
 # Colunas opcionais: número, data de criação e valor de cada fatura do contas a pagar do mês (listas alinhadas,
 # separadas por "; "). Servem para conferir o pago no Oracle. Se a view do PROD ainda não as tiver (a promoção do
 # dbt vem antes do app), a leitura segue e elas ficam vazias; as de COLUNAS continuam obrigatórias.
-# MES_CONTRATO também é opcional: é o mês da competência do contrato (o da planilha de conferência), MES_GERACAO - 1
+# MES_CONTRATO também é opcional: é o mês da competência do contrato (o da planilha de conferência), MES_GERACAO + 1
 # mês. Quando a view o traz, ele vira o mês mostrado (ver linha_de); sem ele, o mês segue o MES_GERACAO de antes.
 # ALUGUEL_FORMULA e PAGAMENTO_MINIMO abrem a conta do mês em fórmula e piso (o devido é o maior dos dois).
 COLUNAS_OPCIONAIS = ["FATURAS_AP_NUMEROS", "FATURAS_AP_CRIACAO", "FATURAS_AP_VALORES", "MES_CONTRATO",

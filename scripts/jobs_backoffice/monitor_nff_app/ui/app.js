@@ -1440,7 +1440,7 @@ function ctRenderTudo() {
   document.getElementById('ct-leitura').innerHTML = `<div class="ct-leitura">` +
     `<p><strong>Como ler.</strong> <strong>Devido</strong> é o que a fórmula do contrato manda pagar, respeitado o piso de 30% do aluguel fixo; ` +
     `<strong>Pago</strong> é o que saiu no contas a pagar; <strong>Pago − devido</strong> positivo quer dizer que ` +
-    `se pagou a mais que a fórmula.</p>` +
+    `se pagou a mais que o devido.</p>` +
     `<p><strong>Mês</strong> é o "mês referência" da planilha de conferência do backoffice, um mês depois da fatura da ` +
     `distribuidora da usina. O CUSD é o da fatura do mês anterior (aba Faturas - Usinas, coluna "Mês Geração").</p>` +
     `<p>Só a energia <strong>compensada</strong> entra na conta; a injetada é referência. Mês com traço (—) está fora ` +

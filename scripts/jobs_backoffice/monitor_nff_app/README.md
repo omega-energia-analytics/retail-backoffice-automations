@@ -37,6 +37,9 @@ anotacoes.py → anotações por fatura, compartilhadas pelo SharePoint (um JSON
 quick_invoices.py → tela "QuickInvoices - Usinas": busca, classifica e envia à planilha ADFDI
               (reaproveita scripts/app/create_quick_invoices.py — ver a seção própria abaixo)
 ui/         → HTML/CSS/JS servidos localmente (sem framework, sem build, sem CDN)
+parceiros.py → tela "Faturas Parceiro" (planilha de contratos): DESLIGADA no menu desde 09/12/2026
+              (não está em uso). O código segue todo no lugar; para religar, descomente o botão
+              `data-view="parceiros"` no menu do ui/index.html.
 ```
 
 Não há servidor nem porta: o `pywebview` embute o WebView do sistema e o JS chama Python direto via
@@ -170,6 +173,12 @@ filtro que não está na `Info` volta a ser filtro invisível.
 
 ### O histórico grava mudança, não snapshot
 
+> **A aba Histórico está desligada desde 10/12/2026** (sem uso): o botão do menu está comentado no
+> `index.html`. A tela, a API e o gravador seguem intactos, e o histórico **continua sendo gravado**.
+> Na faixa "o que mudou" do Dashboard, os itens que abriam o Histórico (chegaram, pagas, valor
+> alterado) viram texto simples; "ficou vencida" segue levando a Em aberto. Para religar, descomente o
+> botão: a faixa volta a linkar sozinha (`abaLigada('historico')` no `app.js`).
+
 A aba **Histórico** responde "o que mudou nesta usina ao longo do tempo?" — a pergunta que o painel,
 que só mostra o agora, não respondia. Grava em `historico_fatura` (mesmo SQLite do `controle_nff`,
 então sobrevive a fechar o app).
@@ -272,6 +281,58 @@ nesse passe ela aparecia paga com o valor em branco. O passe do valor é uma cha
 do pagamento — ver a seção correspondente do [`tests/README.md`](tests/README.md), que explica por
 que juntá-los quebraria o resgate de pagamento do GO-MNU-01. Desde 07/12/2026 o passe é a etapa
 `stg_12_chave_normalizada` do dbt, com a mesma separação.
+
+### Geração da usina no mês (aba Faturas - Usinas)
+
+Desde 09/12/2026 a aba traz, a pedido da Neiva, a geração que a `usinas_geracao` calcula: `Mês
+Geração`, `Injetado`, `Consumo Usina` e `Saldo Acumulado` **da fatura** e **da planilha manual**
+(`GERACAO_MANUAL`), e `Crédito Disponível`, tudo em kWh. As colunas vêm da `V_MONITOR_NFF` (9 colunas
+no fim, ver o `v_monitor_nff.yml`); o app só as tipa e exibe. Os nomes na tela seguem o padrão do
+painel (`Injetado Fatura (kWh)`, ...); na view são os da `usinas_geracao` (`INJETADO_FATURA_KWH_FATURA`,
+`INJETADO_FATURA_KWH_MANUAL`, `CREDITO_DISPONIVEL_KWH`, ...).
+
+O que é preciso saber para ler certo:
+
+- **É da usina no mês, não da nota.** O valor vem na nota que a `usinas_geracao` escolheu para o
+  par usina/mês. Nota do suplemento FW+Oracle sai com `—`, e quando a usina tem duas notas
+  candidatas no mesmo mês a escolha é arbitrária (98 pares na validação de 17/11/2026; no recorte
+  vivo foram 3 de 534 usina-mês): a outra pode aparecer sem valor. O selo `+1` do `NFF Adicionais`
+  já marca esses casos.
+- **O mês dos kWh quase nunca é o mês da aba.** A aba recorta pela chegada da nota; a geração é do mês
+  anterior em ~72% dos casos (medido em 09/12/2026). Por isso a coluna `Mês Geração` (MM/AAAA) vem
+  junto: ela diz de que mês são os kWh. Não confundir com `Compet.`, que é a competência da fatura.
+- **`Crédito Disponível` pode não ser confiável.** Com `Saldo Inconsistente` (a variação do saldo
+  supera a injeção do mês) a tela mostra o número em vermelho com ⚠ e o motivo no tooltip, igual ao
+  `Valor Oracle` divergente — não esconde. Exemplo real: BA-IRM-01 em 11/2026, crédito de
+  −363.457 kWh. No Excel a coluna `Saldo Inconsistente` sai por extenso (`Sim`/`Não`).
+- **Vazio não é zero.** `—` é "sem informação" (sem linha manual, sem fatura, suplemento); `0` é
+  zero kWh de verdade e aparece como `0`.
+- **Fica de fora o mês manual sem nota.** Os meses preenchidos só na planilha manual não têm nota,
+  logo não têm data de chegada e a aba (que recorta por chegada) não os mostra (37 linhas em
+  09/12/2026). Uma visão por usina e mês resolveria; hoje não existe.
+- **Histórico e "Em aberto" não mudam:** as colunas não entram em `CAMPOS_HISTORICO` (nem no export do
+  Em aberto); é só da aba Faturas e do export dela, no fim das colunas.
+
+### Código de barras (aba Faturas - Usinas)
+
+Desde 09/12/2026 a aba traz o `Código de Barras` da nota, ao lado do `Fatura ID`, com clique para
+copiar. Vem da `V_MONITOR_NFF` (`CODIGO_DE_BARRAS`, 32ª coluna, a última); o app só repassa como
+**texto** — 47 dígitos não cabem em número, e o export grava texto para o Excel não arredondar.
+
+- **Só dígitos.** A view tira pontos, traços e espaços, e também o prefixo de banco no formato
+  `NNN-N` (seguido de espaço) que algumas faturas trazem (sem tirar, o número ficaria com 51 dígitos). Sobram só 47 (boleto
+  bancário) ou 48 (arrecadação); em 09/12/2026 eram 1.733 e 178 das 2.416 notas.
+- **É o código "oficial" da nota, não o da via exibida.** A nota com 2ª via no FattureWeb mostra a via
+  mais recente, que costuma ser uma recoleta do WEBCRAWLER sem código, PIX e total (46 de 66 notas
+  com 2ª via estavam sem código). A view usa o código da via exibida e, se ela não traz, o da via mais
+  recente da mesma nota que traga. Medido: a emissão é igual em todas as vias e nenhuma nota tem dois
+  códigos diferentes (20 de 20 iguais), então é o mesmo boleto. Só o código faz esse fallback: o
+  `Fatura ID`, o total e as datas seguem os da via exibida.
+- **Vazio = nenhuma via da nota tem código** na fonte (~1,4% das linhas, 15 notas com 2ª via). A tela
+  mostra `—`.
+- **Busca:** colar o código do boleto na caixa de busca da aba acha a nota.
+- **Histórico e "Em aberto" não mudam:** a coluna é só da aba Faturas e do export dela, no fim.
+- A regra e as travas (invariantes e monitores) estão em `tests/v_monitor_nff/README.md` do dbt.
 
 ### Fatura zerada: chegou, mas não há o que pagar
 
@@ -554,6 +615,110 @@ que as contagens fecham com o Oracle; enviar **3 linhas para uma cópia** da pla
 `MONITOR_NFF_ARQUIVO_EXCEL`) e checar a aba `NFFs`. Não teste o envio na planilha em uso: ele grava
 log de verdade e suja o KPI 1.
 
+### Contratos: o aluguel pago bate com a fórmula do contrato?
+
+Aba nova (10/12/2026), hoje com um contrato: **SUNO / UFV Itabira (CON-2025-59-GD)**. O botão
+**Validar** lê a `RETAIL_PROD.BACKOFFICE.V_VALIDACAO_CONTRATO` (dbt, `retail-backoffice`) e mostra, por
+mês, o aluguel devido (como na planilha de conferência do backoffice) contra o que foi lançado no contas a pagar
+do Oracle. Clicar numa linha abre a conta do mês passo a passo (reajuste → aluguel fixo → parcela de
+performance → CUSD → O&M → fórmula → piso → devido → pago → diferença).
+
+- **O app não calcula nada.** A conta vive no dbt; `contratos.py` só lê, resume por status e devolve.
+  Mudou a regra? Muda no dbt.
+- **Parâmetros do contrato: entrada manual, não existe cadastro no Snowflake** (busca de 10/12/2026:
+  só há contratos de venda de energia). Os números (aluguel fixo base, piso, meta,
+  tolerâncias) estão digitados no dbt, em `stg_02_contrato_parametros`, e a aba os mostra num painel
+  ("Parâmetros do contrato usados na conta"), marcando o que é do contrato e o que é premissa da
+  validação (O&M zero, tolerâncias, janela do rateio). O painel vem de `PARAMETROS` no `contratos.py`,
+  um **espelho** do dbt: contrato que muda exige atualizar os dois. Para não passar despercebido, o app
+  recupera da própria view o aluguel base (`ALUGUEL_FIXO ÷ FATOR_REAJUSTE`) e mostra um aviso se divergir do painel.
+- **Nome amigável:** o número do contrato (CON-2025-59-GD) não diz nada para quem abre a aba, então cada
+  contrato tem um `nome` em `PARAMETROS` ("SUNO · UFV Itabira") que aparece no seletor, na linha de info,
+  no título do painel e no export, sempre junto do número. O `locador` rotula a coluna do valor pago
+  ("Pago ao SUNO"). Sem cadastro, cai no acrônimo da usina.
+- **Mais de um contrato:** a view já suporta (cada passo liga pelo `CONTRATO_ID` e pelos parâmetros; basta
+  uma linha nova no `stg_02`). O seletor "Contrato" fica preenchido ao abrir a aba, com os contratos de
+  `PARAMETROS` (não há cadastro no Snowflake, então a lista vem do app; `api.contratos_listar` não toca
+  no banco). Você escolhe o contrato e o **Validar lê só aquele** (`WHERE CONTRATO_ID = %s`); trocar o
+  contrato limpa o resultado anterior. Contrato novo precisa de uma entrada em `PARAMETROS`, senão a
+  aba avisa que não há parâmetros cadastrados. Limites: a fórmula do Anexo II é a mesma para todos, e o
+  contas a pagar é somado por fornecedor (dois contratos do mesmo locador somariam as mesmas faturas).
+- **Só lê quando clica em Validar** — abrir a aba não consulta o banco.
+- **Status:** `OK` (até 5% de diferença), `Atenção` (5–15%), `Divergente` (> 15%), `Aguardando compensação` / `Aguardando pagamento` / `Sem fatura
+  no AP` / `Sem dado` (ainda não dá para comparar). Totais e % do card "Avaliados" somam só os meses
+  OK/Atenção/Divergente.
+- **Conferido contra o PDF assinado do contrato (10/12/2026):** aluguel fixo, tarifa base, meta, fórmula,
+  início, defasagem e prazo de pagamento batem. Os textos do painel citam as cláusulas e listam o que o
+  contrato prevê e a validação não cobre: O&M (cl. 3.1 ix, valor fora do contrato), saldo da antecipação
+  (cl. 2.13), ajuste da meta após 12 meses (Anexo I), compensação de performance entre meses (cl. 2.4.1) e
+  o relatório mensal de pagamentos dos consorciados (Anexo II, 2.5), que seria a fonte da energia paga.
+- **Role necessária:** `RETAIL_PROD_BACKOFFICE_V_VALIDACAO_CONTRATO_RO`. Sem ela o erro diz qual pedir.
+- **O que entra e o que não entra na conta é do contrato, não da tela:** fica em `PARAMETROS` (chaves
+  `entra`, `nao_entra`, `nota`) e aparece dentro do painel recolhido "Parâmetros e limites do contrato
+  <nome>", ao lado dos parâmetros, para o status não ser lido como mais do que é. No SUNO/Itabira: a base é
+  a energia *compensada*, não a *compensada e paga* (não há fonte do pago por UC, então a inadimplência
+  não é descontada); o O&M entra como R$ 0; o contas a pagar não traz a data do pagamento, então só o
+  valor é validado, não o prazo. O painel abre sozinho se houver aviso de
+  parâmetros desatualizados. Se a view passar a ter alguma dessas fontes, atualize `PARAMETROS` e esta lista.
+- **Leitura sem margem para engano (10/12/2026):** a legenda "Como ler" fica acima da tabela (devido = fórmula, pago = contas
+  a pagar, diferença = pago − devido, positivo = pagou a mais; só a compensada entra na conta, a injetada é referência).
+  Mês que não entra na comparação (aguardando compensação, sem fatura) mostra traço (—) com o motivo no
+  tooltip, em vez de um devido ou uma diferença que induziria a erro; o devido some só quando a compensada está incompleta.
+  A conta do mês tem a coluna "De onde vem" (o CUSD aponta para o Total Fatura da aba Faturas - Usinas) e uma "prova real"
+  só com soma e subtração, em cima dos números da própria view. A linha do pago lista cada fatura do contas a pagar
+  (número, data de criação e valor) para buscar no Oracle; vem das colunas `FATURAS_AP_NUMEROS/_CRIACAO/_VALORES` da view
+  (listas alinhadas, separadas por "; "). São opcionais no app: as colunas são lidas pelo nome, e com a view do PROD ainda
+  sem elas a tela funciona e só não lista as faturas. O export ganha a coluna "Nº das faturas no AP".
+- **Alinhado à planilha de conferência do backoffice (10/12/2026, aba Faturas.Prov, "fonte da verdade"):** a view foi
+  refeita para reproduzir a planilha, que bate com o AP ao centavo (exceto jul/26, R$ 492, e set/26, R$ 0,70).
+  - **Mês:** o mês mostrado é o "mês referência" da planilha (`MES_CONTRATO` = `MES_GERACAO` + 1), um mês depois da
+    fatura da distribuidora ("mês fatura" = `MES_GERACAO`). `linha_de` troca o mês mostrado quando a coluna existe; sem
+    ela a leitura segue como antes. O CUSD é o "Total Fatura" da aba Faturas - Usinas na linha do `MES_GERACAO` (a do
+    mês anterior ao mostrado: ago/26 usa o CUSD de jul/26). A correção anterior do dia, que deslocava o mês para o lado
+    errado, foi desfeita.
+  - **Conta:** fixo = base × reajuste digitado (1,0522 em ago e set/2026); fórmula = fixo + parcela − CUSD − O&M; piso =
+    fixo × 30% − CUSD − O&M; **devido = o maior dos dois**. A tarifa compensável deixou de entrar (a planilha não a usa)
+    e a antecipação deixou de ser janela própria: o piso vale em todos os meses (nos 3 primeiros a fórmula dava negativo
+    e o pago foi o piso). A conta do mês mostra fórmula, piso e devido (`ALUGUEL_FORMULA` e `PAGAMENTO_MINIMO`, colunas
+    opcionais) e o export traz as duas colunas novas.
+  - **AP:** a competência de cada fatura é o mês anterior ao da criação (a descrição trocou de convenção em jun/26); uma
+    fatura lançada fora do mês fica fixada à mão no `stg_03` (observação "mês fixado à mão").
+  - **Em aberto:** a energia compensada. A planilha usa números digitados (de uma fonte que não temos) 10 a 55 MWh acima
+    do PNL em vários meses; é a principal origem das divergências que sobram.
+  Exige promover antes a view do dbt.
+- **Andamento do Validar (10/12/2026):** a leitura não bloqueia mais a tela numa bolinha. `contratos_validar_iniciar`
+  dispara a consulta em segundo plano (`execute_async` do conector, numa thread), `contratos_validar_status` devolve o
+  andamento (a tela pergunta a cada 1 s, sem consultar o banco) e `contratos_validar_cancelar` cancela a consulta no
+  Snowflake. O painel mostra 4 etapas (Conexão, Fila do warehouse, Cálculo no Snowflake, Resultado), os segundos de
+  fila e de execução separados, uma frase dizendo o que está acontecendo e o tempo total contra o limite de 300 s.
+  Fila (`QUEUED`, `RESUMING_WAREHOUSE`, `BLOCKED`) e execução (`RUNNING`) vêm do `QueryStatus` real do Snowflake, então a
+  tela distingue "warehouse sem vaga" de "view demorando". Terminada a leitura, a linha de informação traz o tempo
+  gasto (e quanto foi fila). Uma leitura por vez; o seletor e o Validar ficam travados enquanto roda. O `validar()`
+  síncrono continua existindo para scripts.
+- **"Atualizar" do topo e o auto-atualizar não fazem nada nesta aba** (só avisam): a leitura é sempre
+  pelo botão Validar.
+
+Teste manual: clicar em Validar e conferir um mês na conta passo a passo contra a view no Snowflake;
+conferir que os meses `Aguardando compensação` mudam de status quando as faturas chegam.
+
+### Documentações: como cada contrato funciona e a conta, por filtro
+
+Aba pedida pela chefia: escolhe o contrato no seletor e lê, em seções recolhíveis, o resumo, como o contrato
+funciona, a fórmula do aluguel com um exemplo numérico, os parâmetros, os prazos, as fontes de dados, o
+que a validação cobre, os limites e um glossário. Tem busca por texto (ignora acento e abre as seções que
+casam) e o botão **Copiar texto**, para colar em e-mail ou chat.
+
+- **Conteúdo fixo, sem Snowflake.** Abre na hora; o "Atualizar" do topo só avisa que não há o que atualizar.
+- **Onde mora o texto:** `documentacao.py`. `DOCS` mapeia o número do contrato para a função que monta as
+  seções (`_secoes_con_2025_59_gd`). Os números (aluguel base, tarifa base, meta) e as listas de "o que entra /
+  o que não entra" vêm de `contratos.PARAMETROS`, então mudar lá muda a documentação junto. O exemplo da
+  conta é calculado com esses parâmetros, não digitado.
+- **Contrato novo:** cadastrar em `PARAMETROS` (ver `AGENTS.md` do staging no dbt) e acrescentar uma
+  `_secoes_<contrato>` em `DOCS`. Sem entrada em `DOCS` o contrato não aparece no seletor.
+- **Sem dado pessoal:** o módulo não pode ter nome de signatário, CPF, e-mail nem dado bancário do contrato.
+  O texto foi conferido contra o PDF assinado em 10/12/2026; se o contrato ganhar aditivo, revisar.
+
+
 ### Leitura: a view inteira ou um erro claro
 
 Até 06/12/2026 a leitura tinha degraus opcionais (o fallback de pagamento, a parcela dentro de um
@@ -707,6 +872,9 @@ commite o `.spec`.
 - **Sem a `V_MONITOR_NFF`, sem painel.** Não há fallback (ver *Fontes de dados*): permissão
   faltando ou build do dbt quebrado deixa o app sem base, com o erro na tela. Quem opera precisa da
   role `RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO`.
+- **A geração (kWh) é da usina no mês, não da nota.** Nota do suplemento e a 2ª nota de um par
+  usina/mês sem escolha da `usinas_geracao` saem sem valor, e o mês manual sem nota não aparece na
+  aba (ver *Geração da usina no mês*).
 - **A 2ª via do FattureWeb ainda não aparece no painel.** A view já traz `OUTRAS_VIAS_FW` (as
   outras faturas da mesma nota), mas o `montar_mes` não a exibe.
 - **`api.py` e `main.py` não têm teste** (camada pywebview/bootstrap). O `carregar_base()` é testado

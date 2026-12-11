@@ -35,6 +35,20 @@ envio aceita até **100 NFFs por vez** (limite da aba NFFs do template). Só o e
 > **Antes de rodar ou mexer em qualquer automação, leia o README dela.** Os READMEs das pastas
 > explicam o porquê das decisões — várias delas existem porque o jeito "óbvio" já quebrou em produção.
 
+### De onde vêm os números dos monitores
+
+Os dois monitores leem uma view dbt cada. Os desenhos mostram o caminho de ponta a ponta, da fonte até a view que o app consulta.
+
+**Monitor NFF** — da usina até `V_MONITOR_NFF`:
+
+![Da usina ao Monitor NFF](docs/bko-usina-ate-monitor-nff.png)
+
+**Monitor de Faturas** — da fatura até `V_MONITOR_FATURAS`:
+
+![Da fatura ao Monitor de Faturas](docs/bko-fatura-ate-monitor.png)
+
+As views e tabelas moram no repo `retail-backoffice` (`dbt-resources`); lá também está o desenho geral de como todas conversam entre si.
+
 ---
 
 ## Estrutura

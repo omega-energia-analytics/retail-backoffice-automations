@@ -362,3 +362,68 @@ input.qi-ate { flex: none; width: 150px; }
 .obs-excluir:hover { color: var(--danger-texto); }
 .obs-status { font-size: 12px; margin: 8px 0 0; }
 .obs-status.aviso { color: var(--warn); }
+
+/* Aba Contratos: status da validação e a conta do mês */
+.status.status-ct-ok { background: rgba(50,202,160,0.10); color: var(--ok); }
+.status.status-ct-atencao { background: rgba(245,158,11,0.10); color: var(--warn); }
+.status.status-ct-divergente { background: rgba(255,107,94,0.10); color: var(--danger-texto); }
+.status.status-ct-espera { background: rgba(237,233,229,0.10); color: var(--text-2); }
+.status.status-ct-neutro { background: transparent; color: var(--muted); padding-left: 0; }
+.row-bad { background: rgba(255,107,94,0.06); }
+tr.row-sel { outline: 1px solid var(--muted); outline-offset: -1px; }
+#tbl-ct tbody tr { cursor: pointer; }
+.ct-conta { margin-top: 20px; padding: 16px 20px; background: var(--surface, rgba(255,255,255,0.03)); border-radius: 10px; }
+.ct-conta h3 { margin: 0 0 4px; font-size: 15px; }
+.ct-conta table { width: 100%; max-width: 640px; }
+.ct-conta td.ct-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-conta tr.ct-total td { border-top: 1px solid var(--muted); font-weight: 600; }
+.ct-conta .ct-nota { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.ct-conta table { max-width: 980px; }
+.ct-conta td.ct-fonte { color: var(--muted); font-size: 12px; padding-left: 18px; }
+.ct-conta .ct-prova { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ct-conta .ct-prova strong { font-weight: 600; }
+/* andamento do Validar: etapas + frase do que está acontecendo (ctRenderProgresso) */
+.ct-progresso { margin: 10px 0 14px; padding: 12px 16px; border-radius: 10px; background: var(--panel); border-left: 3px solid var(--accent); }
+.ct-progresso[hidden] { display: none; }
+.ct-progresso.erro { border-left-color: var(--danger, var(--brand)); }
+.ct-etapas { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ct-etapa { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 999px; border: 1px solid var(--panel-2); color: var(--muted); font-size: 12px; }
+.ct-etapa.feita { color: var(--text-2); border-color: var(--accent); }
+.ct-etapa.ativa { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.ct-etapa .ct-ponto { width: 7px; height: 7px; border-radius: 50%; background: var(--panel-2); }
+.ct-etapa.feita .ct-ponto { background: var(--accent); }
+.ct-etapa.ativa .ct-ponto { background: var(--accent); animation: ct-pulso 1s ease-in-out infinite; }
+@keyframes ct-pulso { 50% { opacity: .25; } }
+.ct-progresso .ct-frase { margin: 0; font-size: 13px; line-height: 1.5; }
+.ct-progresso .ct-rodape { margin: 6px 0 0; display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
+.ct-leitura { margin: 6px 0 12px; padding: 10px 14px; border-left: 3px solid var(--muted); font-size: 13px; line-height: 1.5; }
+.ct-leitura p { margin: 0 0 4px; }
+.ct-leitura p:last-child { margin-bottom: 0; }
+
+/* Aba Contratos: escopo da validação (o que entra e o que não entra na conta), dentro do painel recolhido de parâmetros */
+.ct-escopo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.ct-escopo h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.ct-escopo ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.ct-escopo li { margin-bottom: 4px; }
+.ct-escopo .ct-escopo-nota { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 980px) { .ct-escopo { grid-template-columns: 1fr; } }
+
+/* Aba Contratos: parâmetros do contrato usados na conta */
+.ct-params { margin: 0 0 20px; padding: 12px 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.ct-params summary { cursor: pointer; font-weight: 600; }
+.ct-params table { width: 100%; max-width: 900px; margin-top: 8px; }
+.ct-params td.ct-origem { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ct-params .ct-aviso { color: var(--warn); font-weight: 600; margin: 8px 0 0; }
+.ct-params .ct-nota { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+
+/* Aba Documentações */
+.dc-sec { margin: 0 0 12px; padding: 12px 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.dc-sec > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.dc-sec p, .dc-sec ul, .dc-sec ol { margin: 10px 0 0; line-height: 1.55; }
+.dc-sec ul, .dc-sec ol { padding-left: 22px; }
+.dc-sec li { margin-bottom: 6px; }
+.dc-sec table { width: 100%; max-width: 980px; margin-top: 10px; }
+.dc-formula td:first-child { width: 230px; color: var(--muted); }
+.dc-formula td:last-child { font-variant-numeric: tabular-nums; }
+.dc-tabela th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.dc-nota { color: var(--muted); font-size: 13px; }

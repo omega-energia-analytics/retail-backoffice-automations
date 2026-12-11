@@ -14,8 +14,17 @@
       <button class="nav-btn" data-view="faturas"><span class="ico" data-icone="tabela"></span>Faturas - Usinas</button>
       <button class="nav-btn" data-view="emaberto"><span class="ico" data-icone="alerta"></span>Em aberto - Usinas</button>
       <button class="nav-btn" data-view="quickinvoices"><span class="ico" data-icone="raio"></span>QuickInvoices - Usinas</button>
-      <button class="nav-btn" data-view="parceiros"><span class="ico" data-icone="parceiro"></span>Faturas Parceiro</button>
-      <button class="nav-btn" data-view="historico"><span class="ico" data-icone="historico"></span>Histórico</button>
+      <!-- Faturas Parceiro DESLIGADA temporariamente (09/12/2026): não está em uso. A tela
+           (#view-parceiros), o app.js, a api.py e o parceiros.py seguem intactos; para religar,
+           descomente a linha abaixo. -->
+      <!-- <button class="nav-btn" data-view="parceiros"><span class="ico" data-icone="parceiro"></span>Faturas Parceiro</button> -->
+      <!-- Histórico DESLIGADO temporariamente (10/12/2026): não está em uso. A tela (#view-historico),
+           o app.js, a api.py e o gravador de mudanças seguem intactos (o histórico continua sendo
+           gravado). A faixa do Dashboard detecta a ausência do botão e deixa de linkar para cá.
+           Para religar, descomente a linha abaixo. -->
+      <!-- <button class="nav-btn" data-view="historico"><span class="ico" data-icone="historico"></span>Histórico</button> -->
+      <button class="nav-btn" data-view="contratos"><span class="ico" data-icone="check"></span>Contratos</button>
+      <button class="nav-btn" data-view="documentacoes"><span class="ico" data-icone="doc"></span>Documentações</button>
       <!-- <button class="nav-btn" data-view="nffs">NFFs</button> -->
       <!-- <button class="nav-btn" data-view="excel">Processar Excel</button> -->
     </nav>
@@ -137,6 +146,42 @@
         <p class="muted">Foram descartadas porque falta algum dado na fonte — não chegam à planilha. Se alguma deveria estar aqui, o problema está na origem.</p>
         <div class="table-wrap"><table id="tbl-qi-incompletas"></table></div>
       </details>
+    </section>
+
+    <!-- CONTRATOS: validação do aluguel contra a fórmula do contrato (V_VALIDACAO_CONTRATO) -->
+    <section id="view-contratos" class="view">
+      <h1>Contratos — o aluguel pago bate com a fórmula do contrato?</h1>
+      <div class="filters">
+        <!-- Preenchido ao abrir a aba (ctOnOpen) com os contratos de PARAMETROS; o Validar lê o escolhido -->
+        <label class="mes-label" for="ct-contrato">Contrato</label>
+        <select id="ct-contrato" disabled><option value="">Carregando…</option></select>
+        <button id="btn-ct-validar" class="primary" title="Lê a V_VALIDACAO_CONTRATO no Snowflake, que refaz a conta de cada mês e compara com o que foi lançado no contas a pagar. Não grava nada."><span class="ico" data-icone="check"></span>Validar</button>
+        <button id="btn-export-ct" class="secondary" title="Exportar para Excel" disabled><span class="ico" data-icone="baixar"></span>Exportar Excel</button>
+      </div>
+      <div id="ct-progresso" class="ct-progresso" hidden></div>
+      <p class="muted" id="ct-info">Clique em Validar para refazer a conta do contrato e comparar com o que foi pago. A leitura leva alguns segundos.</p>
+      <div id="ct-leitura"></div>
+
+      <!-- Parâmetros do contrato + o que entra / não entra na conta: recolhido, é complemento (ctRenderParams) -->
+      <div id="ct-params"></div>
+
+      <div class="tiles" id="ct-cards"></div>
+      <div class="chips" id="ct-chips"></div>
+      <div class="table-wrap"><table id="tbl-ct"></table></div>
+      <div id="ct-conta"></div>
+    </section>
+
+    <!-- DOCUMENTAÇÕES: como cada contrato funciona e como a conta é feita (conteúdo estático, sem Snowflake) -->
+    <section id="view-documentacoes" class="view">
+      <h1>Documentações — como cada contrato funciona e como a conta é feita</h1>
+      <div class="filters">
+        <label class="mes-label" for="dc-contrato">Contrato</label>
+        <select id="dc-contrato" disabled><option value="">Carregando…</option></select>
+        <input type="text" id="dc-busca" placeholder="Buscar na documentação (ex.: O&M, antecipação, prazo, CUSD)...">
+        <button id="btn-dc-copiar" class="secondary" title="Copiar o texto da documentação filtrada" disabled><span class="ico" data-icone="copiar"></span>Copiar texto</button>
+      </div>
+      <p class="muted" id="dc-info"></p>
+      <div id="dc-corpo"></div>
     </section>
 
     <!-- FATURAS PARCEIRO -->

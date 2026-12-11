@@ -26,6 +26,8 @@ class Api:
         self._cache_parceiros = None
         # Quick Invoices Usinas: criado na 1ª vez que a tela é usada (ver _qi)
         self._quick_invoices = None
+        # Aba Contratos (validação do aluguel): criado na 1ª validação (ver _contratos)
+        self._contratos_svc = None
         # Anotações por fatura (SharePoint compartilhado): criado na 1ª vez que são usadas (ver _anot)
         self._anotacoes = None
         db.init_db()
@@ -348,6 +350,76 @@ class Api:
         except Exception as e:
             print(f"[api] ERRO em qi_enviar: {e}", flush=True)
             traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # --- Contratos (validação do aluguel contra a fórmula do contrato) ---
+    def _contratos(self):
+        """Serviço da aba Contratos, criado na 1ª validação (a conexão com o Snowflake abre aí)."""
+        if self._contratos_svc is None:
+            import contratos
+            self._contratos_svc = contratos.ContratosService()
+        return self._contratos_svc
+
+    def contratos_listar(self):
+        """Contratos do seletor e seus parâmetros. Não toca no Snowflake: sai de PARAMETROS (contratos.py)."""
+        try:
+            import contratos
+            return {"ok": True, "data": contratos.listar()}
+        except Exception as e:
+            print(f"[api] ERRO em contratos_listar: {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar(self, contrato_id):
+        """Botão Validar: lê da V_VALIDACAO_CONTRATO os meses do contrato escolhido (a conta já vem feita)."""
+        import traceback
+        try:
+            print(f"[api] contratos_validar({contrato_id!r})", flush=True)
+            return {"ok": True, "data": self._contratos().validar(contrato_id)}
+        except Exception as e:
+            print(f"[api] ERRO em contratos_validar: {e}", flush=True)
+            traceback.print_exc()
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar_iniciar(self, contrato_id):
+        """Botão Validar: começa a leitura em segundo plano e devolve o id para acompanhar o andamento."""
+        try:
+            print(f"[api] contratos_validar_iniciar({contrato_id!r})", flush=True)
+            return {"ok": True, "data": {"job_id": self._contratos().iniciar(contrato_id)}}
+        except Exception as e:
+            print(f"[api] ERRO em contratos_validar_iniciar: {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar_status(self, job_id):
+        """Andamento da validação (etapa, estado no Snowflake, segundos de fila e de execução). Barato: não consulta o banco."""
+        try:
+            return {"ok": True, "data": self._contratos().status(job_id)}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def contratos_validar_cancelar(self, job_id):
+        """Botão Cancelar da validação em andamento."""
+        try:
+            return {"ok": True, "data": self._contratos().cancelar(job_id)}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    # --- Documentações (como cada contrato funciona e como a conta é feita; conteúdo estático) ---
+    def documentacao_listar(self):
+        """Contratos do filtro da aba Documentações. Não toca no Snowflake."""
+        try:
+            import documentacao
+            return {"ok": True, "data": documentacao.listar()}
+        except Exception as e:
+            print(f"[api] ERRO em documentacao_listar: {e}", flush=True)
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    def documentacao_obter(self, contrato_id):
+        """Seções da documentação de um contrato (texto, fórmulas, tabelas)."""
+        try:
+            import documentacao
+            return {"ok": True, "data": documentacao.obter(contrato_id)}
+        except Exception as e:
+            print(f"[api] ERRO em documentacao_obter({contrato_id!r}): {e}", flush=True)
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
     # --- Anotações por fatura (compartilhadas pelo SharePoint) ---

@@ -385,6 +385,10 @@ function faturaCols() {
     { key: 'Competência', label: 'Compet.', render: v => v || '—' },
     { key: 'Dias Restantes', label: 'Dias Rest.' },
     { key: 'Fatura ID', label: 'Fatura ID', render: v => copyCell(v) },
+    // Código de barras da NOTA, só dígitos (47 boleto / 48 arrecadação), pronto pra colar no banco.
+    // A view já resolve a via: o da exibida ou, se ela não traz, o da via mais recente da mesma nota.
+    // Fica vazio quando nenhuma via da nota tem (~1,4% das notas do painel).
+    { key: 'Código de Barras', label: 'Código de Barras', render: v => copyCell(v) },
     { key: 'Total Fatura', label: 'Total Fatura', render: v => v == null ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) },
     // Valor que o Oracle tem pra MESMA nota. "Pago" vem do Oracle e "Total Fatura" do
     // FattureWeb, então quando os dois não batem o painel dava a entender que o total do FW
@@ -479,9 +483,40 @@ function faturaCols() {
           : `<span class="status status-neutro">—</span>`;
       }
     },
+    // Geração da USINA no mês (usinas_geracao), a pedido da Neiva. Não é da nota: vem na nota que a
+    // usinas_geracao escolheu para o par usina/mês e fica vazia em nota do suplemento. 'Mês Geração'
+    // diz de que mês são os kWh (quase nunca é o mês de chegada desta aba).
+    { key: 'Mês Geração', label: 'Mês Geração', sortValue: row => mesAnoISO(row['Mês Geração']),
+      render: v => v || '—' },
+    ...KWH_COLS.map(([key, label]) => ({ key, label, render: v => kwh(v) })),
+    { key: 'Crédito Disponível (kWh)', label: 'Crédito Disponível (kWh)', render: (v, row) => {
+        if (v == null) return '—';
+        // Saldo da fonte que não se comporta como saldo corrente: o crédito foi calculado, mas
+        // não é confiável. Marca com aviso (mesmo padrão do Valor Oracle divergente) em vez de
+        // esconder o número.
+        if (row['Saldo Inconsistente'] === true) {
+          return `<span class="valor-divergente" title="O saldo acumulado da fonte não se comporta como saldo corrente neste mês (a variação do saldo supera a injeção): o crédito disponível pode não ser confiável">${kwh(v)} ⚠</span>`;
+        }
+        return kwh(v);
+      }
+    },
     OBS_COL
   ];
 }
+
+// kWh com separador BR e até 2 casas ('—' quando não há valor; zero é valor e aparece)
+const kwh = v => v == null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+// 'MM/AAAA' -> 'AAAA-MM' pra ordenar como data
+const mesAnoISO = s => s ? s.split('/').reverse().join('-') : null;
+// colunas de kWh da geração, na ordem da tela (o crédito é separado: leva o aviso de saldo)
+const KWH_COLS = [
+  ['Injetado Fatura (kWh)', 'Injetado Fatura (kWh)'],
+  ['Consumo Usina Fatura (kWh)', 'Consumo Usina Fatura (kWh)'],
+  ['Saldo Acumulado Fatura (kWh)', 'Saldo Acum. Fatura (kWh)'],
+  ['Injetado Manual (kWh)', 'Injetado Manual (kWh)'],
+  ['Consumo Usina Manual (kWh)', 'Consumo Usina Manual (kWh)'],
+  ['Saldo Acumulado Manual (kWh)', 'Saldo Acum. Manual (kWh)'],
+];
 
 const brl = v => (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 // 'dd/mm/aaaa' -> 'aaaa-mm-dd' pra ordenar como data (a string BR ordena por dia, não por data)
@@ -1112,6 +1147,603 @@ function exportarQi() {
   exportar(linhas, `quickinvoices_usinas_${hojeStr()}.xlsx`, 'NFFs', info);
 }
 
+// --- Contratos: o aluguel pago bate com a fórmula do contrato? (api.contratos_validar) ---
+// O app NÃO calcula nada: a conta vem pronta da view V_VALIDACAO_CONTRATO (regra de cada coluna no
+// v_validacao_contrato.yml do dbt). Aqui só se mostra, filtra e exporta. Cada linha é um mês de geração.
+const CT_STATUS = {
+  OK:                     { rotulo: 'OK',                     cls: 'status-ct-ok',         linha: 'row-ok' },
+  ATENCAO:                { rotulo: 'Atenção',                cls: 'status-ct-atencao',    linha: 'row-warn' },
+  DIVERGENTE:             { rotulo: 'Divergente',             cls: 'status-ct-divergente', linha: 'row-bad' },
+  AGUARDANDO_COMPENSACAO: { rotulo: 'Aguardando compensação', cls: 'status-ct-espera',     linha: '' },
+  AGUARDANDO_PAGAMENTO:   { rotulo: 'Aguardando pagamento',   cls: 'status-ct-espera',     linha: '' },
+  SEM_FATURA_AP:          { rotulo: 'Sem fatura no AP',       cls: 'status-ct-atencao',    linha: 'row-warn' },
+  SEM_DADO:               { rotulo: 'Sem dado',               cls: 'status-ct-neutro',     linha: '' },
+  ANTECIPACAO:            { rotulo: 'Antecipação',            cls: 'status-ct-neutro',     linha: '' }
+};
+const ctStatus = s => CT_STATUS[s] || { rotulo: s || '—', cls: 'status-ct-neutro', linha: '' };
+
+const CT_OBS = {
+  MAIS_DE_UMA_FATURA_AP: 'mais de uma fatura no AP',
+  MES_AP_PELA_DATA_DE_CRIACAO: 'mês do AP pela data de criação',
+  MES_AP_AJUSTADO_A_MAO: 'fatura do AP lançada fora do mês esperado (mês fixado à mão)',
+  INJETADA_ABAIXO_DE_50PCT_DA_META: 'injetada abaixo de 50% da meta',
+  SEM_COMPENSACAO_NO_PNL: 'sem compensação no PNL',
+  SALDO_DA_USINA_INCONSISTENTE: 'saldo da usina inconsistente'
+};
+const ctObsTexto = v => String(v || '').split('; ').filter(Boolean).map(c => CT_OBS[c] || c).join('; ');
+
+const CT_AVALIADOS = ['OK', 'ATENCAO', 'DIVERGENTE'];
+const CT_PENDENTES = ['AGUARDANDO_COMPENSACAO', 'AGUARDANDO_PAGAMENTO', 'SEM_FATURA_AP', 'SEM_DADO'];
+const CT_FILTROS = [
+  { key: 'all',         label: 'Todos',                  pred: () => true },
+  { key: 'avaliados',   label: 'Avaliados',              pred: l => CT_AVALIADOS.includes(l.STATUS_VALIDACAO) },
+  { key: 'ok',          label: 'OK',                     pred: l => l.STATUS_VALIDACAO === 'OK' },
+  { key: 'atencao',     label: 'Atenção',                pred: l => l.STATUS_VALIDACAO === 'ATENCAO' },
+  { key: 'divergentes', label: 'Divergentes',            pred: l => l.STATUS_VALIDACAO === 'DIVERGENTE' },
+  { key: 'pendentes',   label: 'Aguardando / sem fatura', pred: l => CT_PENDENTES.includes(l.STATUS_VALIDACAO) },
+  { key: 'obs',         label: 'Com observação',         pred: l => !!l.OBSERVACOES }
+];
+
+// lista/parametros: os contratos do seletor, vindos de api.contratos_listar (sem banco);
+// dados: o resultado do Validar, só do contrato selecionado.
+state.ct = { lista: [], parametros: {}, dados: null, contrato: null, filtro: 'all', filtradas: [], mesSel: null, job: null, tempos: null };
+
+const ctNum = (v, casas = 1) => v == null ? '—' :
+  Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+const ctMWh = kwh => kwh == null ? '—' : ctNum(kwh / 1000, 1);
+const ctBrl = v => v == null ? '—' : brl(v);
+const ctPct = v => v == null ? '—' :
+  (v >= 0 ? '+' : '') + (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+// '2026-09-01' -> 'set/26'
+function ctMes(iso) {
+  if (!iso) return '—';
+  const [a, m] = String(iso).split('-');
+  return `${MESES_ABREV[Number(m) - 1]}/${a.slice(2)}`;
+}
+
+// o contrato selecionado ({id, acronimo, nome, locador}); nome é o que a pessoa reconhece ("SUNO · UFV Itabira")
+const ctContratoAtual = () => state.ct.lista.find(c => c.id === state.ct.contrato) || null;
+const ctLocador = () => { const c = ctContratoAtual(); return c && c.locador ? c.locador : 'locador'; };
+
+// Por que um mês fica fora da comparação pago x devido (o número existe, mas induz a erro se lido solto).
+const CT_SEM_COMPARACAO = {
+  ANTECIPACAO: 'Antecipação (cláusula 2.13): o pago não segue a fórmula, o mês fica fora da comparação.',
+  AGUARDANDO_COMPENSACAO: 'As faturas dos consorciados ainda estão chegando: a energia compensada está incompleta.',
+  AGUARDANDO_PAGAMENTO: 'O aluguel do mês ainda não foi lançado no contas a pagar.',
+  SEM_FATURA_AP: 'Não há fatura do locador no contas a pagar para este mês.',
+  SEM_DADO: 'Falta dado de origem para calcular o mês.'
+};
+const ctComparado = l => CT_AVALIADOS.includes(l.STATUS_VALIDACAO);
+// só a compensada incompleta (ou a falta de dado) invalida o próprio devido; nos demais ele é a fórmula valendo
+const ctDevidoValido = l => !['AGUARDANDO_COMPENSACAO', 'SEM_DADO'].includes(l.STATUS_VALIDACAO);
+const ctTraco = l => `<span class="muted" title="${esc(CT_SEM_COMPARACAO[l.STATUS_VALIDACAO] || '')}">—</span>`;
+
+function ctCols() {
+  return [
+    { key: 'MES_GERACAO', label: 'Mês', render: v => ctMes(v) },
+    { key: 'INJETADA_KWH', label: 'Injetada (MWh, só referência)', render: v => ctMWh(v) },
+    { key: 'COMPENSADA_KWH', label: 'Compensada (MWh, base da conta)', render: v => ctMWh(v) },
+    { key: 'ALUGUEL_DEVIDO_COMPENSADA', label: 'Devido pela fórmula (R$)',
+      render: (v, l) => ctDevidoValido(l) ? ctBrl(v) : ctTraco(l) },
+    { key: 'PAGO_SUNO', label: `Pago ao ${esc(ctLocador())} (R$)`,
+      render: (v, l) => ctBrl(v) + (l.N_FATURAS_AP > 1
+        ? ` <span class="qi-alerta" title="${l.N_FATURAS_AP} faturas no AP para o mês">×${l.N_FATURAS_AP}</span>` : '') },
+    { key: 'DIFERENCA_RS', label: 'Pago − devido (R$)', render: (v, l) => ctComparado(l) ? ctBrl(v) : ctTraco(l) },
+    { key: 'DIFERENCA_PCT', label: 'Dif. %', render: (v, l) => ctComparado(l) ? ctPct(v) : ctTraco(l) },
+    { key: 'ENERGIA_IMPLICITA_MWH', label: 'Energia que o pago pressupõe (MWh)',
+      render: (v, l) => ctComparado(l) ? ctNum(v, 1) : ctTraco(l) },
+    { key: 'STATUS_VALIDACAO', label: 'Status',
+      render: v => `<span class="status ${ctStatus(v).cls}">${esc(ctStatus(v).rotulo)}</span>` },
+    { key: 'OBSERVACOES', label: 'Observações',
+      render: v => v ? `<span class="qi-alerta" title="${esc(ctObsTexto(v))}">⚠ ${esc(ctObsTexto(v))}</span>` : '—' }
+  ];
+}
+
+// a classe ct-m-<mês> é como o clique na linha descobre qual mês foi (renderTable só repassa classes)
+function ctRowClass(l) {
+  return `${ctStatus(l.STATUS_VALIDACAO).linha} ct-m-${l.MES_GERACAO}` + (l.MES_GERACAO === state.ct.mesSel ? ' row-sel' : '');
+}
+
+const ctLinhasDoContrato = () => state.ct.dados
+  ? state.ct.dados.linhas.filter(l => l.CONTRATO_ID === state.ct.contrato) : [];
+
+function ctRenderCards() {
+  const el = document.getElementById('ct-cards');
+  const r = state.ct.dados && state.ct.dados.resumos[state.ct.contrato];
+  if (!r) { el.innerHTML = ''; return; }
+  const n = s => r.por_status[s] || 0;
+  const pend = CT_PENDENTES.reduce((a, s) => a + n(s), 0);
+  const cards = [
+    { label: 'Avaliados', icone: 'doc', value: r.avaliados, chip: 'avaliados',
+      sub: `Pago ${ctBrl(r.pago)} · devido ${ctBrl(r.devido)} · dif. ${ctBrl(r.diferenca_rs)} (${ctPct(r.diferenca_pct)})`,
+      ajuda: 'Meses em que o pago ao locador foi comparado com a fórmula do contrato (OK, atenção ou divergente). Os totais somam só esses meses.' },
+    { label: 'OK', icone: 'check', tom: 'bom', value: n('OK'), chip: 'ok',
+      ajuda: 'O pago ficou dentro da tolerância da fórmula (até 5%).' },
+    { label: 'Atenção', icone: 'alerta', tom: 'aviso', value: n('ATENCAO'), chip: 'atencao',
+      ajuda: 'Diferença entre 5% e 15% do devido.' },
+    { label: 'Divergentes', icone: 'alerta', tom: 'ruim', value: n('DIVERGENTE'), chip: 'divergentes',
+      ajuda: 'Diferença acima de 15% do devido, para mais ou para menos. Veja a conta do mês e as observações.' },
+    { label: 'Aguardando / sem fatura', icone: 'ampulheta', tom: 'aviso', value: pend, chip: 'pendentes',
+      sub: `${n('AGUARDANDO_COMPENSACAO')} compensação · ${n('AGUARDANDO_PAGAMENTO')} pagamento · ${n('SEM_FATURA_AP')} sem fatura · ${n('SEM_DADO')} sem dado`,
+      ajuda: 'Meses que ainda não dá para comparar: faturas dos consorciados ainda chegando, aluguel ainda não lançado, mês sem fatura no AP ou sem dado de origem.' }
+  ];
+  el.innerHTML = cards.map(c => tileHTML({ ...c, attrs: `data-ct-chip="${c.chip}"`, dica: 'Filtrar a lista' })).join('');
+  el.querySelectorAll('.tile').forEach(card => {
+    card.onclick = () => { state.ct.filtro = card.dataset.ctChip; ctAplicarFiltros(); };
+  });
+}
+
+function ctRenderChips() {
+  const linhas = ctLinhasDoContrato();
+  const el = document.getElementById('ct-chips');
+  el.innerHTML = CT_FILTROS.map(c => {
+    const n = linhas.filter(c.pred).length;
+    return `<button class="chip${state.ct.filtro === c.key ? ' active' : ''}" data-ct-chip="${c.key}">${esc(c.label)} (${n})</button>`;
+  }).join('');
+  el.querySelectorAll('button').forEach(btn => {
+    btn.onclick = () => { state.ct.filtro = btn.dataset.ctChip; ctAplicarFiltros(); };
+  });
+}
+
+function ctAplicarFiltros() {
+  const f = CT_FILTROS.find(c => c.key === state.ct.filtro) || CT_FILTROS[0];
+  // mais recente primeiro: é o mês que a pessoa quer conferir
+  state.ct.filtradas = ctLinhasDoContrato().filter(f.pred).slice().reverse();
+  ctRenderChips();
+  renderTable('tbl-ct', state.ct.filtradas, ctCols(), ctRowClass);
+}
+
+// Faturas do contas a pagar do mês, das três listas alinhadas da view ("a; b" em cada uma) -> [{numero, criada, valor}]
+function ctFaturasAp(l) {
+  const lista = v => (v ? String(v).split('; ') : []);
+  const nums = lista(l.FATURAS_AP_NUMEROS), datas = lista(l.FATURAS_AP_CRIACAO), vals = lista(l.FATURAS_AP_VALORES);
+  return nums.map((n, i) => ({
+    numero: n,
+    criada: datas[i] ? datas[i].split('-').reverse().join('/') : '—',
+    valor: vals[i] == null ? null : Number(vals[i])
+  }));
+}
+
+// A conta do mês passo a passo, só com os números que a view devolveu (o app não refaz a conta).
+// A 3ª coluna diz de onde cada número vem, para quem for conferir fora da tela ("prova real").
+function ctRenderConta() {
+  const el = document.getElementById('ct-conta');
+  const l = ctLinhasDoContrato().find(x => x.MES_GERACAO === state.ct.mesSel);
+  if (!l) { el.innerHTML = ''; return; }
+  const st = ctStatus(l.STATUS_VALIDACAO);
+  const c = ctContratoAtual();
+  const usina = c && c.acronimo ? c.acronimo : 'da usina';
+  const loc = esc(ctLocador());
+  const mes = esc(ctMes(l.MES_GERACAO));
+  const mesFat = esc(ctMes(l.MES_FATURA_DISTRIBUIDORA || l.MES_GERACAO));
+  const temPiso = l.ALUGUEL_FORMULA != null && l.PAGAMENTO_MINIMO != null;
+  const lin = (rotulo, valor, fonte = '', cls = '') =>
+    `<tr class="${cls}"><td>${rotulo}</td><td class="ct-num">${valor}</td><td class="ct-fonte">${fonte}</td></tr>`;
+  const compMwh = ctMWh(l.COMPENSADA_KWH);
+  const faturas = l.N_FATURAS_AP ? ` (${l.N_FATURAS_AP} fatura${l.N_FATURAS_AP > 1 ? 's' : ''})` : '';
+  const fora = !ctComparado(l) && CT_SEM_COMPARACAO[l.STATUS_VALIDACAO]
+    ? `<p class="ct-nota">Este mês não entra na comparação: ${esc(CT_SEM_COMPARACAO[l.STATUS_VALIDACAO])}</p>` : '';
+  const fat = ctFaturasAp(l);
+  const fonteAp = fat.length
+    ? `Contas a pagar (Oracle), fatura${fat.length > 1 ? 's' : ''} do aluguel de ${mes} (lançada${fat.length > 1 ? 's' : ''} no mês seguinte), menos o cancelado. ` +
+      `Para conferir, busque o número no Oracle:<br>` +
+      fat.map(f => `<strong>${esc(f.numero)}</strong> · criada em ${esc(f.criada)} · ${ctBrl(f.valor)}`).join('<br>')
+    : `Contas a pagar (Oracle): faturas do ${loc} do aluguel de ${mes} (lançadas no mês seguinte, pela data de criação), menos o cancelado`;
+  const prova = ctDevidoValido(l)
+    ? `<div class="ct-prova"><strong>Prova real, só com soma e subtração:</strong><br>` +
+      (temPiso
+        ? `fórmula = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
+          `${ctBrl(l.CUSD_FATURA_USINA)} − ${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.ALUGUEL_FORMULA)}</strong><br>` +
+          `piso = fixo × 30% − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} × 30% − ${ctBrl(l.CUSD_FATURA_USINA)} − ` +
+          `${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.PAGAMENTO_MINIMO)}</strong><br>` +
+          `devido = o maior dos dois = <strong>${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)}</strong>`
+        : `devido = fixo + parcela − CUSD − O&amp;M = ${ctBrl(l.ALUGUEL_FIXO)} + (${ctBrl(l.PARCELA_PERFORMANCE)}) − ` +
+          `${ctBrl(l.CUSD_FATURA_USINA)} − ${ctBrl(l.OEM_MENSAL)} = <strong>${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)}</strong>`) +
+      (ctComparado(l)
+        ? `<br>diferença = pago − devido = ${ctBrl(l.PAGO_SUNO)} − ${ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA)} = ` +
+          `<strong>${ctBrl(l.DIFERENCA_RS)}</strong> (${ctPct(l.DIFERENCA_PCT)})`
+        : '') + `</div>`
+    : '';
+  el.innerHTML = `<div class="ct-conta"><h3>Conta de ${mes} · ` +
+    `<span class="status ${st.cls}">${esc(st.rotulo)}</span></h3>` +
+    `<p class="muted">Energia compensada nas faturas dos consorciados: ${compMwh} MWh ` +
+    `(${l.N_UCS_COMPENSANDO ?? 0} de ${l.N_UCS_RATEIO ?? 0} UCs do rateio). ` +
+    `A injetada (${ctMWh(l.INJETADA_KWH)} MWh) é só referência: não entra na conta.</p>` +
+    `<table><thead><tr><th>Item</th><th class="ct-num">Valor</th><th>De onde vem / como se chega</th></tr></thead><tbody>` +
+    lin('Reajuste do aluguel fixo (fator)', ctNum(l.FATOR_REAJUSTE, 4),
+        'Como na planilha de conferência do backoffice: 1 = sem reajuste; 1,0522 (+5,22%) em ago e set/2026. Não é a tarifa do mês') +
+    lin('Aluguel fixo do mês', ctBrl(l.ALUGUEL_FIXO), 'Aluguel fixo base do contrato × reajuste') +
+    lin('(+) Parcela de performance', ctBrl(l.PARCELA_PERFORMANCE),
+        `Aluguel fixo × (compensada ÷ meta do contrato − 100%). Compensada = ${compMwh} MWh; negativa quando fica abaixo da meta`) +
+    lin('(−) CUSD', ctBrl(l.CUSD_FATURA_USINA),
+        `Fatura da distribuidora da usina ${esc(usina)}: é o "Total Fatura" da aba Faturas - Usinas, na linha cujo "Mês Geração" é ${mesFat} (o mês anterior ao de referência)`) +
+    lin('(−) O&M', ctBrl(l.OEM_MENSAL), 'Entra como R$ 0: o contrato não traz o valor e não há fonte de dados') +
+    (temPiso
+      ? lin('Aluguel pela fórmula', ctBrl(l.ALUGUEL_FORMULA), 'Fixo + parcela − CUSD − O&M (Anexo II do contrato)') +
+        lin('Piso do aluguel', ctBrl(l.PAGAMENTO_MINIMO),
+            '30% do aluguel fixo − CUSD − O&M: o mínimo que a planilha de conferência do backoffice paga, mesmo com a fórmula baixa') +
+        lin('= Aluguel devido', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
+            'O maior entre a fórmula e o piso' + (l.PAGAMENTO_MINIMO > l.ALUGUEL_FORMULA ? ' (neste mês vale o piso)' : ''), 'ct-total')
+      : lin('= Aluguel devido pela fórmula', ctBrl(l.ALUGUEL_DEVIDO_COMPENSADA),
+            'Fixo + parcela − CUSD − O&M (Anexo II do contrato)', 'ct-total')) +
+    lin(`Pago ao ${loc}${faturas}`, ctBrl(l.PAGO_SUNO),
+        fonteAp) +
+    lin('Diferença (pago − devido)', `${ctBrl(l.DIFERENCA_RS)} (${ctPct(l.DIFERENCA_PCT)})`,
+        'Positivo = pagou a mais que o devido; negativo = pagou a menos', 'ct-total') +
+    lin('Energia que o valor pago pressupõe (MWh)', ctNum(l.ENERGIA_IMPLICITA_MWH, 1),
+        'Quantos MWh compensados a fórmula precisaria para chegar ao valor pago; compare com a compensada acima') +
+    lin('Referência: devido se a base fosse a energia injetada', ctBrl(l.ALUGUEL_DEVIDO_INJETADA),
+        'Não é a regra do contrato; serve só para ver o efeito de usar a injetada em vez da compensada') +
+    lin('Referência: tarifa compensável do mês (R$/MWh)', ctNum(l.TARIFA_COMPENSAVEL_MWH, 2),
+        '(TE + TUSD) ÷ (1 − ICMS), sem PIS/COFINS. Não entra no aluguel: a planilha de conferência não a usa') +
+    lin('Referência: receita faturada aos consorciados com compensação', ctBrl(l.FATURADO_COM_COMPENSACAO),
+        'Informativo, não entra na conta') +
+    `</tbody></table>` + fora + prova +
+    (l.OBSERVACOES ? `<p class="ct-nota">⚠ ${esc(ctObsTexto(l.OBSERVACOES))}</p>` : '') +
+    `<p class="ct-nota">Os números do contrato (aluguel fixo base, piso, meta) estão no painel ` +
+    `"Parâmetros e limites do contrato", logo acima da tabela.</p></div>`;
+}
+
+// Complemento da tela, recolhido: parâmetros do contrato que a conta usou (espelho do dbt, ver PARAMETROS em
+// contratos.py) e o que entra / não entra na conta DESTE contrato, para o status não ser lido como mais do que é.
+function ctRenderParams() {
+  const el = document.getElementById('ct-params');
+  const p = state.ct.parametros[state.ct.contrato];
+  if (!p) { el.innerHTML = ''; return; }
+  const origem = { contrato: 'do contrato', 'validação': 'premissa da validação' };
+  // os avisos de deriva só existem depois do Validar (comparam o espelho com o que a view usou)
+  const val = state.ct.dados && state.ct.dados.parametros[state.ct.contrato];
+  const avisosLista = val ? val.avisos : [];
+  const avisos = avisosLista.map(a => `<p class="ct-aviso">⚠ ${esc(a)}</p>`).join('');
+  const tabela = p.itens.length
+    ? `<table><tbody>${p.itens.map(i =>
+        `<tr><td>${esc(i.rotulo)}</td><td>${esc(i.valor)}</td><td class="ct-origem">${esc(origem[i.de] || i.de)}</td></tr>`
+      ).join('')}</tbody></table>` +
+      `<p class="ct-nota">Digitados à mão a partir do contrato (não há cadastro no Snowflake) no dbt, em ` +
+      `stg_02_contrato_parametros. Esta lista é um espelho: se o contrato mudar, atualize os dois.</p>`
+    : '';
+  const lista = (titulo, itens) => itens.length
+    ? `<div><h3>${titulo}</h3><ul>${itens.map(i =>
+        `<li><strong>${esc(i.destaque)}</strong> ${esc(i.texto)}</li>`).join('')}</ul></div>` : '';
+  const escopo = p.entra.length || p.nao_entra.length
+    ? `<div class="ct-escopo">${lista('O que entra na conta', p.entra)}${lista('O que NÃO entra (e o efeito)', p.nao_entra)}` +
+      (p.nota ? `<p class="ct-escopo-nota">${esc(p.nota)}</p>` : '') + `</div>`
+    : '';
+  const c = ctContratoAtual();
+  const titulo = c ? `Parâmetros e limites do contrato ${esc(c.nome)}` : 'Parâmetros e limites do contrato';
+  // recolhido por padrão; mantém aberto se a pessoa abriu, e abre sozinho se há aviso de parâmetros desatualizados
+  const aberto = !!el.querySelector('details[open]') || avisosLista.length > 0;
+  el.innerHTML = `<details class="ct-params"${aberto ? ' open' : ''}><summary>${titulo}</summary>${avisos}${tabela}${escopo}</details>`;
+}
+
+function ctRenderTudo() {
+  const d = state.ct.dados;
+  const info = document.getElementById('ct-info');
+  const linhas = ctLinhasDoContrato();
+  ctRenderParams();
+  if (!d || !linhas.length) {
+    const c = ctContratoAtual();
+    info.textContent = d ? 'A view não devolveu meses para este contrato.' :
+      (c ? `Contrato selecionado: ${c.nome}. ` : '') +
+      'Clique em Validar para refazer a conta e comparar com o que foi pago. A leitura leva alguns segundos.';
+    document.getElementById('ct-cards').innerHTML = '';
+    document.getElementById('ct-chips').innerHTML = '';
+    document.getElementById('tbl-ct').innerHTML = '';
+    document.getElementById('ct-conta').innerHTML = '';
+    document.getElementById('ct-leitura').innerHTML = '';
+    return;
+  }
+  const quando = new Date(d.validado_em).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
+  const contrato = ctContratoAtual();
+  const nome = contrato ? `${contrato.nome} (contrato ${contrato.id}) · ` : '';
+  document.getElementById('ct-leitura').innerHTML = `<div class="ct-leitura">` +
+    `<p><strong>Como ler.</strong> <strong>Devido</strong> é o que a fórmula do contrato manda pagar, respeitado o piso de 30% do aluguel fixo; ` +
+    `<strong>Pago</strong> é o que saiu no contas a pagar; <strong>Pago − devido</strong> positivo quer dizer que ` +
+    `se pagou a mais que a fórmula.</p>` +
+    `<p><strong>Mês</strong> é o "mês referência" da planilha de conferência do backoffice, um mês depois da fatura da ` +
+    `distribuidora da usina. O CUSD é o da fatura do mês anterior (aba Faturas - Usinas, coluna "Mês Geração").</p>` +
+    `<p>Só a energia <strong>compensada</strong> entra na conta; a injetada é referência. Mês com traço (—) está fora ` +
+    `da comparação (ainda aguardando faturas ou sem dado): passe o mouse para ver o motivo. ` +
+    `Clique numa linha para ver a conta e de onde vem cada número.</p></div>`;
+  info.textContent = `${nome}Validado em ${quando} · ${linhas.length} meses, de ${ctMes(linhas[0].MES_GERACAO)} a ` +
+    `${ctMes(linhas[linhas.length - 1].MES_GERACAO)}. Clique numa linha para ver a conta do mês.` +
+    (state.ct.tempos ? ` Leitura em ${Math.round(state.ct.tempos.segundos)} s (fila do warehouse ${Math.round(state.ct.tempos.fila_s)} s · execução ${Math.round(state.ct.tempos.exec_s)} s).` : '');
+  ctRenderCards();
+  ctAplicarFiltros();
+  ctRenderConta();
+}
+
+// Abrir a aba: monta o seletor com os contratos conhecidos (api.contratos_listar, sem Snowflake). O
+// Validar lê só o contrato escolhido aqui.
+async function ctOnOpen() {
+  if (!state.ct.lista.length) {
+    const r = await call(() => api().contratos_listar());
+    if (!r) return;
+    state.ct.lista = r.contratos;
+    state.ct.parametros = r.parametros;
+    const sel = document.getElementById('ct-contrato');
+    sel.innerHTML = r.contratos.length
+      ? r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.nome)} (${esc(c.id)})</option>`).join('')
+      : '<option value="">Nenhum contrato cadastrado</option>';
+    sel.disabled = !r.contratos.length;
+    document.getElementById('btn-ct-validar').disabled = !r.contratos.length;
+    state.ct.contrato = r.contratos.length ? r.contratos[0].id : null;
+  }
+  ctRenderTudo();
+}
+
+// Andamento do Validar. A consulta roda em segundo plano no app e a tela pergunta como está a cada segundo, em vez
+// de ficar numa bolinha girando: dá para ver se é conexão, fila do warehouse (do Snowflake, não do app) ou o cálculo.
+const CT_ESTADOS_FILA = ['QUEUED', 'QUEUED_REPARING_WAREHOUSE', 'QUEUED_REPAIRING_WAREHOUSE', 'BLOCKED', 'RESUMING_WAREHOUSE'];
+const CT_ETAPAS = ['Conexão', 'Fila do warehouse', 'Cálculo no Snowflake', 'Resultado'];
+const CT_LIMITE_S = 300;  // o mesmo TIMEOUT_S do contratos.py
+
+// em qual das 4 etapas a leitura está agora
+function ctEtapaAtiva(st) {
+  if (st.etapa === 'conectando') return 0;
+  if (st.etapa === 'lendo' || st.etapa === 'montando' || st.etapa === 'fim') return 3;
+  return st.estado === 'RUNNING' ? 2 : 1;
+}
+
+// a frase que diz o que está acontecendo, com o motivo da espera
+function ctFrase(st) {
+  const fila = Math.round(st.fila_s), exe = Math.round(st.exec_s);
+  if (st.etapa === 'conectando') return 'Conectando ao Snowflake. A primeira leitura da sessão é a mais lenta, porque abre a conexão.';
+  if (st.etapa === 'lendo' || st.etapa === 'montando') return 'Cálculo pronto. Trazendo o resultado e montando o resumo.';
+  if (st.estado === 'RESUMING_WAREHOUSE') return 'Acordando o warehouse, que estava parado. Costuma levar alguns segundos.';
+  if (CT_ESTADOS_FILA.includes(st.estado))
+    return `Na fila do warehouse há ${fila} s. O Snowflake está sem capacidade livre: a consulta começa sozinha quando abrir vaga. ` +
+      'O app não travou, e esta espera não depende dele.';
+  if (st.estado === 'RUNNING')
+    return `Calculando no Snowflake há ${exe} s. A view refaz a conta de todos os meses a cada leitura e costuma levar de 15 a 20 s.` +
+      (exe > 45 ? ' Está demorando mais que o normal.' : '');
+  return 'Enviando a consulta ao Snowflake.';
+}
+
+function ctRenderProgresso(st, erro) {
+  const el = document.getElementById('ct-progresso');
+  if (!st) { el.hidden = true; el.innerHTML = ''; return; }
+  const ativa = erro ? -1 : ctEtapaAtiva(st);
+  const sufixo = i => {
+    if (i === 1) return st.fila_s >= 1 ? ` · ${Math.round(st.fila_s)} s` : (i < ativa ? ' · sem espera' : '');
+    if (i === 2 && st.exec_s >= 1) return ` · ${Math.round(st.exec_s)} s`;
+    return '';
+  };
+  const etapas = CT_ETAPAS.map((rotulo, i) =>
+    `<span class="ct-etapa${i < ativa ? ' feita' : (i === ativa ? ' ativa' : '')}"><span class="ct-ponto"></span>${esc(rotulo)}${sufixo(i)}</span>`
+  ).join('');
+  const frase = erro ? esc(erro) : esc(ctFrase(st));
+  const rodape = erro
+    ? `<span>Tempo até aqui: ${Math.round(st.segundos)} s (fila ${Math.round(st.fila_s)} s · execução ${Math.round(st.exec_s)} s)</span>`
+    : `<span>Tempo total: ${Math.round(st.segundos)} s (limite ${CT_LIMITE_S} s)</span>` +
+      '<button id="btn-ct-cancelar" class="secondary">Cancelar</button>';
+  el.className = 'ct-progresso' + (erro ? ' erro' : '');
+  el.innerHTML = `<div class="ct-etapas">${etapas}</div><p class="ct-frase">${frase}</p><p class="ct-rodape">${rodape}</p>`;
+  el.hidden = false;
+  const cancelar = document.getElementById('btn-ct-cancelar');
+  if (cancelar) cancelar.onclick = ctCancelar;
+}
+
+async function ctCancelar() {
+  if (!state.ct.job) return;
+  const b = document.getElementById('btn-ct-cancelar');
+  if (b) { b.disabled = true; b.textContent = 'Cancelando…'; }
+  try { await api().contratos_validar_cancelar(state.ct.job); } catch (e) { console.error('cancelar', e); }
+}
+
+// enquanto lê, o contrato não pode mudar e o Validar não pode ser clicado de novo
+function ctTravar(travado) {
+  document.getElementById('btn-ct-validar').disabled = travado;
+  document.getElementById('ct-contrato').disabled = travado;
+}
+
+async function ctValidar() {
+  if (!state.ct.contrato) { toast('Escolha um contrato', 'error'); return; }
+  if (state.ct.job) return;
+  const cid = state.ct.contrato;
+  ctTravar(true);
+  let st = { etapa: 'conectando', estado: '', segundos: 0, fila_s: 0, exec_s: 0 };
+  ctRenderProgresso(st);
+  let falha = null;
+  try {
+    const ini = await api().contratos_validar_iniciar(cid);
+    if (!ini || !ini.ok) throw new Error(ini ? ini.error : 'sem resposta da API');
+    state.ct.job = ini.data.job_id;
+    for (;;) {
+      await new Promise(res => setTimeout(res, 1000));
+      const r = await api().contratos_validar_status(state.ct.job);
+      if (!r || !r.ok) throw new Error(r ? r.error : 'sem resposta da API');
+      st = r.data;
+      if (st.concluido) break;
+      ctRenderProgresso(st);
+    }
+  } catch (e) {
+    console.error('Validar', e);
+    falha = e.message;
+  } finally {
+    state.ct.job = null;
+    ctTravar(false);
+  }
+  if (falha || st.erro) {
+    if (st.cancelado) { ctRenderProgresso(null); toast('Validação cancelada', 'info'); return; }
+    const msg = falha || st.erro;
+    ctRenderProgresso(st, msg);
+    toast('Erro: ' + msg, 'error');
+    return;
+  }
+  ctRenderProgresso(null);
+  const r = st.data;
+  state.ct.dados = r;
+  state.ct.tempos = { segundos: st.segundos, fila_s: st.fila_s, exec_s: st.exec_s };
+  state.ct.filtro = 'all';
+  state.ct.mesSel = null;
+  document.getElementById('btn-export-ct').disabled = !r.linhas.length;
+  ctRenderTudo();
+  toast(`${r.linhas.length} meses validados`, 'success');
+}
+
+// trocar o contrato descarta o resultado anterior (era de outro contrato): só mostra de novo após Validar
+function ctOnContrato() {
+  state.ct.contrato = document.getElementById('ct-contrato').value || null;
+  state.ct.dados = null;
+  state.ct.tempos = null;
+  ctRenderProgresso(null);
+  state.ct.filtro = 'all';
+  state.ct.mesSel = null;
+  document.getElementById('btn-export-ct').disabled = true;
+  ctRenderTudo();
+}
+
+// clique numa linha da tabela: abre a conta daquele mês (a classe ct-m-<mês> identifica a linha)
+function ctOnLinha(ev) {
+  const tr = ev.target.closest('tbody tr');
+  if (!tr) return;
+  const cls = [...tr.classList].find(c => c.startsWith('ct-m-'));
+  if (!cls) return;
+  state.ct.mesSel = cls.slice(5);
+  document.querySelectorAll('#tbl-ct tr.row-sel').forEach(x => x.classList.remove('row-sel'));
+  tr.classList.add('row-sel');
+  ctRenderConta();
+  document.getElementById('ct-conta').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function exportarContratos() {
+  const linhas = state.ct.filtradas.map(l => ({
+    'Contrato': (ctContratoAtual() || {}).nome || l.ACRONIMO,
+    'Nº do contrato': l.CONTRATO_ID,
+    'Usina': l.ACRONIMO,
+    'Mês do contrato (competência)': ctMes(l.MES_GERACAO),
+    'Injetada (kWh)': l.INJETADA_KWH,
+    'Compensada (kWh)': l.COMPENSADA_KWH,
+    'UCs no rateio': l.N_UCS_RATEIO,
+    'UCs compensando': l.N_UCS_COMPENSANDO,
+    'Tarifa compensável (R$/MWh)': l.TARIFA_COMPENSAVEL_MWH,
+    'Reajuste do aluguel fixo (fator)': l.FATOR_REAJUSTE,
+    'Aluguel fixo (R$)': l.ALUGUEL_FIXO,
+    'Parcela de performance (R$)': l.PARCELA_PERFORMANCE,
+    'CUSD (R$)': l.CUSD_FATURA_USINA,
+    'O&M (R$)': l.OEM_MENSAL,
+    'Aluguel pela fórmula (R$)': l.ALUGUEL_FORMULA,
+    'Piso do aluguel (R$)': l.PAGAMENTO_MINIMO,
+    'Aluguel devido (R$)': l.ALUGUEL_DEVIDO_COMPENSADA,
+    'Aluguel devido sobre a injetada (R$)': l.ALUGUEL_DEVIDO_INJETADA,
+    [`Pago ao ${ctLocador()} (R$)`]: l.PAGO_SUNO,
+    'Faturas no AP': l.N_FATURAS_AP,
+    'Nº das faturas no AP': l.FATURAS_AP_NUMEROS,
+    'Diferença (R$)': l.DIFERENCA_RS,
+    'Diferença (%)': l.DIFERENCA_PCT == null ? null : Math.round(l.DIFERENCA_PCT * 1000) / 10,
+    'Energia implícita (MWh)': l.ENERGIA_IMPLICITA_MWH,
+    'Status': ctStatus(l.STATUS_VALIDACAO).rotulo,
+    'Observações': ctObsTexto(l.OBSERVACOES)
+  }));
+  const d = state.ct.dados;
+  const info = [
+    ['Exportado em', new Date().toLocaleString('pt-BR')],
+    ['Validado em', d ? new Date(d.validado_em).toLocaleString('pt-BR') : '—'],
+    ['Contrato', ctContratoAtual() ? `${ctContratoAtual().nome} (${state.ct.contrato})` : '—'],
+    ['Linhas exportadas', linhas.length],
+    ['Linhas do contrato (sem filtro)', ctLinhasDoContrato().length],
+    ['Base da conta', 'Energia compensada nas faturas dos consorciados (não desconta inadimplência); O&M zerado']
+  ];
+  exportar(linhas, `validacao_contrato_${hojeStr()}.xlsx`, 'meses', info);
+}
+
+// --- Documentações: como cada contrato funciona e como a conta é feita (api.documentacao_*; sem Snowflake) ---
+// Conteúdo estático montado em documentacao.py. A tela filtra por contrato e por texto; nada é calculado aqui.
+state.dc = { lista: [], contrato: null, doc: null };
+
+const dcNorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// item de lista: texto puro ou [destaque, texto]
+const dcItem = i => Array.isArray(i) ? `<strong>${esc(i[0])}</strong> ${esc(i[1])}` : esc(i);
+
+function dcBloco(b) {
+  switch (b.t) {
+    case 'p': return `<p>${esc(b.texto)}</p>`;
+    case 'nota': return b.texto ? `<p class="dc-nota">${esc(b.texto)}</p>` : '';
+    case 'ul': return `<ul>${b.itens.map(i => `<li>${dcItem(i)}</li>`).join('')}</ul>`;
+    case 'ol': return `<ol>${b.itens.map(i => `<li>${dcItem(i)}</li>`).join('')}</ol>`;
+    case 'formula':
+      return `<table class="dc-formula"><tbody>${b.linhas.map(l =>
+        `<tr><td>${esc(l[0])}</td><td>${esc(l[1])}</td></tr>`).join('')}</tbody></table>`;
+    case 'tabela':
+      return `<table class="dc-tabela"><thead><tr>${b.colunas.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>` +
+        `<tbody>${b.linhas.map(l => `<tr>${l.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    default: return '';
+  }
+}
+
+// o mesmo conteúdo em texto puro: serve à busca e ao botão Copiar texto
+function dcTexto(secoes) {
+  const item = i => Array.isArray(i) ? `${i[0]} ${i[1]}` : i;
+  return secoes.map(s => [s.titulo.toUpperCase()].concat(s.blocos.map(b => {
+    switch (b.t) {
+      case 'p': return b.texto;
+      case 'nota': return b.texto ? `Obs.: ${b.texto}` : '';
+      case 'ul': return b.itens.map(i => `- ${item(i)}`).join('\n');
+      case 'ol': return b.itens.map((i, n) => `${n + 1}. ${item(i)}`).join('\n');
+      case 'formula': return b.linhas.map(l => `${l[0]}: ${l[1]}`).join('\n');
+      case 'tabela': return [b.colunas.join(' | ')].concat(b.linhas.map(l => l.join(' | '))).join('\n');
+      default: return '';
+    }
+  })).filter(Boolean).join('\n\n')).join('\n\n\n');
+}
+
+function dcRender() {
+  const doc = state.dc.doc;
+  const corpo = document.getElementById('dc-corpo');
+  const info = document.getElementById('dc-info');
+  const busca = document.getElementById('dc-busca').value.trim();
+  if (!doc) { corpo.innerHTML = ''; info.textContent = ''; return; }
+  const termo = dcNorm(busca);
+  const vis = doc.secoes.filter(s => !termo || dcNorm(dcTexto([s])).includes(termo));
+  state.dc.visiveis = vis;
+  corpo.innerHTML = vis.length
+    ? vis.map(s => `<details class="dc-sec"${(termo || s.aberta) ? ' open' : ''}><summary>${esc(s.titulo)}</summary>` +
+        `${s.blocos.map(dcBloco).join('')}</details>`).join('')
+    : '<p class="muted">Nada na documentação bate com essa busca.</p>';
+  info.textContent = `${doc.titulo} · ${doc.fonte}` +
+    (termo ? ` · ${vis.length} de ${doc.secoes.length} seções com "${busca}"` : '');
+  document.getElementById('btn-dc-copiar').disabled = !vis.length;
+}
+
+async function dcCarregar() {
+  if (!state.dc.contrato) return;
+  const cid = state.dc.contrato;
+  const doc = await call(() => api().documentacao_obter(cid));
+  if (!doc) return;
+  state.dc.doc = doc;
+  dcRender();
+}
+
+// Abrir a aba: monta o filtro de contrato (uma vez) e carrega a documentação do selecionado
+async function dcOnOpen() {
+  if (!state.dc.lista.length) {
+    const r = await call(() => api().documentacao_listar());
+    if (!r) return;
+    state.dc.lista = r.contratos;
+    const sel = document.getElementById('dc-contrato');
+    sel.innerHTML = r.contratos.length
+      ? r.contratos.map(c => `<option value="${esc(c.id)}">${esc(c.nome)} (${esc(c.id)})</option>`).join('')
+      : '<option value="">Nenhum contrato documentado</option>';
+    sel.disabled = !r.contratos.length;
+    state.dc.contrato = r.contratos.length ? r.contratos[0].id : null;
+  }
+  if (!state.dc.doc) await dcCarregar();
+}
+
+function dcOnContrato() {
+  state.dc.contrato = document.getElementById('dc-contrato').value || null;
+  state.dc.doc = null;
+  dcCarregar();
+}
+
+async function dcCopiar() {
+  const ok = await copyText(dcTexto(state.dc.visiveis || []));
+  toast(ok ? 'Documentação copiada' : 'Falha ao copiar', ok ? 'success' : 'error');
+}
+
 // --- seletor de mês ---
 // Popula todos os <select class="sel-mes"> (dashboard + faturas) a partir de
 // state.mesesDisponiveis, marcando o mês selecionado.
@@ -1269,6 +1901,9 @@ async function loadDashboard() {
   fetchLastUpdate();
 }
 
+// A aba está no menu? (abas desligadas temporariamente têm o botão comentado no index.html)
+const abaLigada = view => !!document.querySelector(`.nav-btn[data-view="${view}"]`);
+
 // --- faixa "o que mudou desde a última abertura" (Dashboard) ---
 // 'dd/mm hh:mm' a partir de um ISO local
 function fmtQuando(iso) {
@@ -1297,15 +1932,18 @@ async function renderMudancas() {
   const quando = fmtQuando(d.desde);
   const plural = (q, um, varios) => `${q} ${q === 1 ? um : varios}`;
   const itens = [];
-  if (d.chegaram) itens.push(`<a data-mud="status">${plural(d.chegaram, 'fatura chegou', 'faturas chegaram')}</a>`);
-  if (d.pagas) itens.push(`<a data-mud="pago">${plural(d.pagas, 'fatura paga', 'faturas pagas')}</a>`);
+  // Chegaram/pagas/valor abrem o Histórico. Com a aba fora do menu (ver index.html) o item vira texto:
+  // um link para uma tela sem botão quebraria o switchView.
+  const linkHist = (tipo, texto) => abaLigada('historico') ? `<a data-mud="${tipo}">${texto}</a>` : texto;
+  if (d.chegaram) itens.push(linkHist('status', plural(d.chegaram, 'fatura chegou', 'faturas chegaram')));
+  if (d.pagas) itens.push(linkHist('pago', plural(d.pagas, 'fatura paga', 'faturas pagas')));
   const venc = d.novas_vencidas || [];
   if (venc.length) {
     const acr = [...new Set(venc.map(v => v.ACRONIMO))];
     const lista = acr.slice(0, 4).join(', ') + (acr.length > 4 ? ` +${acr.length - 4}` : '');
     itens.push(`<a data-mud="vencidas">${plural(venc.length, 'ficou vencida', 'ficaram vencidas')}</a> (${lista})`);
   }
-  if (d.valor_mudou) itens.push(`<a data-mud="valor">${plural(d.valor_mudou, 'valor alterado', 'valores alterados')}</a>`);
+  if (d.valor_mudou) itens.push(linkHist('valor', plural(d.valor_mudou, 'valor alterado', 'valores alterados')));
 
   if (!itens.length) {
     el.classList.add('quieta');
@@ -1330,6 +1968,7 @@ async function copiarResumoDia() {
 function abrirMudanca(tipo) {
   const d = state.mudancas;
   if (!d || !d.desde) return;
+  if (tipo !== 'vencidas' && !abaLigada('historico')) return;
   if (tipo === 'vencidas') {
     state.emAbertoChip = 'vencidas';
     switchView('emaberto');
@@ -1384,7 +2023,8 @@ function applyFilters() {
     if (pago === 'zerada' && (f.Pago || !f['Fatura Zerada'])) return false;
     if (prazo === 'vence-logo' ? !f['Vence Logo'] : (prazo && f['Situação Prazo'] !== prazo)) return false;
     if (txt) {
-      const blob = `${f.Projeto} ${f.ACRONIMO} ${f.Distribuidora} ${f.NFF ?? ''} ${f.UC ?? ''}`.toLowerCase();
+      // o código de barras entra na busca: colar o do boleto acha a nota
+      const blob = `${f.Projeto} ${f.ACRONIMO} ${f.Distribuidora} ${f.NFF ?? ''} ${f.UC ?? ''} ${f['Código de Barras'] ?? ''}`.toLowerCase();
       if (!blob.includes(txt)) return false;
     }
     return true;
@@ -1737,6 +2377,19 @@ function exportarFaturas() {
     // valor da MESMA nota no Oracle + a diferença contra o FattureWeb
     'Valor Oracle': f['Valor Oracle'],
     'Divergência Valor': f['Divergência Valor'],
+    // geração da USINA no mês (usinas_geracao); vazia em nota do suplemento. Números como número
+    // no Excel (nada de texto BR), e o flag de saldo por extenso porque o crédito sai sem o ⚠
+    'Mês Geração': f['Mês Geração'],
+    'Injetado Fatura (kWh)': f['Injetado Fatura (kWh)'],
+    'Consumo Usina Fatura (kWh)': f['Consumo Usina Fatura (kWh)'],
+    'Saldo Acumulado Fatura (kWh)': f['Saldo Acumulado Fatura (kWh)'],
+    'Injetado Manual (kWh)': f['Injetado Manual (kWh)'],
+    'Consumo Usina Manual (kWh)': f['Consumo Usina Manual (kWh)'],
+    'Saldo Acumulado Manual (kWh)': f['Saldo Acumulado Manual (kWh)'],
+    'Crédito Disponível (kWh)': f['Crédito Disponível (kWh)'],
+    'Saldo Inconsistente': f['Saldo Inconsistente'] == null ? null : (f['Saldo Inconsistente'] ? 'Sim' : 'Não'),
+    // 47/48 dígitos como TEXTO (o Excel arredondaria um número de 47 dígitos); coluna nova entra no fim
+    'Código de Barras': f['Código de Barras'],
     // anotações da equipe (compartilhadas pelo SharePoint) — coluna nova entra no fim
     'Observações': obsParaExcel(f)
   }));
@@ -1843,6 +2496,16 @@ async function refreshData() {
     toast('Nesta tela a busca é pelo botão Buscar — a seleção foi mantida.');
     return;
   }
+  // Contratos tem o próprio botão Validar (lê outra view, pesada); recarregar a base das NFFs aqui
+  // não atualizaria nada desta tela, e o auto-atualizar não deve disparar a validação sozinho.
+  if (active === 'contratos') {
+    toast('Nesta tela a leitura é pelo botão Validar.');
+    return;
+  }
+  if (active === 'documentacoes') {
+    toast('Esta tela é conteúdo fixo: não há o que atualizar.');
+    return;
+  }
   // O histórico lê o SQLite local, que só ganha linha quando a base recarrega.
   // Reconsultar o banco aqui é barato e é o que o usuário espera; puxar o
   // Snowflake de novo não traria nada que ele já não tenha escrito.
@@ -1897,6 +2560,8 @@ function switchView(view) {
   if (view === 'emaberto') loadEmAberto();
   if (view === 'parceiros') loadParceiros();
   if (view === 'quickinvoices') qiOnOpen();
+  if (view === 'contratos') ctOnOpen(); // monta o seletor (sem Snowflake); a leitura só no Validar
+  if (view === 'documentacoes') dcOnOpen(); // conteúdo estático, sem banco
   if (view === 'historico') {
     // o recorte "desde a última abertura" só vale quando se chega por um link da faixa do Dashboard
     if (!state.histPreservarDesde) state.historicoDesde = null;
@@ -1985,6 +2650,17 @@ function init() {
     document.getElementById('btn-qi-sel-novas').onclick = qiSelecionarNovas;
     document.getElementById('btn-qi-sel-limpar').onclick = qiLimparSelecao;
     document.getElementById('btn-export-qi').onclick = exportarQi;
+
+    // Contratos (a leitura no Snowflake só acontece no clique em Validar)
+    document.getElementById('btn-ct-validar').onclick = ctValidar;
+    document.getElementById('btn-export-ct').onclick = exportarContratos;
+    document.getElementById('ct-contrato').onchange = ctOnContrato;
+    document.getElementById('tbl-ct').onclick = ctOnLinha;
+
+    // Documentações (conteúdo estático: nenhuma leitura no Snowflake)
+    document.getElementById('dc-contrato').onchange = dcOnContrato;
+    document.getElementById('dc-busca').oninput = dcRender;
+    document.getElementById('btn-dc-copiar').onclick = dcCopiar;
     document.getElementById('btn-qi-enviar').onclick = qiPedirEnvio;
     document.getElementById('qi-modal-cancelar').onclick = qiFecharModal;
     document.getElementById('qi-modal-ok').onclick = qiConfirmarEnvio;

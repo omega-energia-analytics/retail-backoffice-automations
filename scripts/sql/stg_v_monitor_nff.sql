@@ -13,6 +13,14 @@
 -- vez de virar coluna vazia no painel. OUTRAS_VIAS_FW (as outras faturas da mesma nota no
 -- FattureWeb, quando há 2ª via) vem junto, mas o painel ainda não a exibe.
 --
+-- GERACAO (09/12/2026, pedido da Neiva): as 9 ultimas colunas (MES_GERACAO ... SALDO_INCONSISTENTE)
+-- sao da USINA no mes (usinas_geracao), nao da nota: vem na nota que a usinas_geracao escolheu para
+-- o par usina/mes e fica nula nas notas do suplemento. So a aba Faturas - Usinas as exibe.
+--
+-- CODIGO_DE_BARRAS (09/12/2026, pedido da Neiva): a ultima coluna e da NOTA, so digitos (47 = boleto,
+-- 48 = arrecadacao). E o da via exibida; se ela nao traz codigo, o da via mais recente da mesma nota
+-- que traga (a recoleta do WEBCRAWLER costuma vir sem). So a aba Faturas - Usinas a exibe.
+--
 -- ORDER BY porque a ordem das linhas aparece no painel: é a ordem da lista 'NFF Adicionais'.
 -- Âncora antes do suplemento, como no concat antigo.
 SELECT
@@ -37,6 +45,16 @@ SELECT
     DATA_DE_PAGAMENTO,
     PAGAMENTO,
     STATUS_INSTALLMENT,
-    DATA_STATUS_INSTALLMENT
+    DATA_STATUS_INSTALLMENT,
+    MES_GERACAO,
+    INJETADO_FATURA_KWH_FATURA,
+    CONSUMO_USINA_KWH_FATURA,
+    SALDO_ACUMULADO_KWH_FATURA,
+    INJETADO_FATURA_KWH_MANUAL,
+    CONSUMO_USINA_KWH_MANUAL,
+    SALDO_ACUMULADO_KWH_MANUAL,
+    CREDITO_DISPONIVEL_KWH,
+    SALDO_INCONSISTENTE,
+    CODIGO_DE_BARRAS
 FROM RETAIL_PROD.BACKOFFICE.V_MONITOR_NFF
 ORDER BY FONTE DESC, ACRONIMO, DATA_CHEGADA, NOTA_FISCAL

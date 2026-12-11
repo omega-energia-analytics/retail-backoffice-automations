@@ -1,5 +1,7 @@
 import os
+import socket
 import sys
+import threading
 import warnings
 import requests
 import yaml
@@ -111,6 +113,39 @@ PROJETOS = [
     ['UFV Gravatá','PE-GRA-01','CELPE',20,'E-MAIL']
 ]
 
+# Limite rígido, em segundos, para os passos de rede da abertura do app. O `timeout=` do requests cobre
+# conectar e ler, mas NÃO cobre a resolução do DNS: com o DNS fora (VPN reconectando, Wi-Fi trocando) o
+# app ficava parado em "solicitando token Microsoft..." sem erro, e só reiniciar a máquina destravava.
+LIMITE_TOKEN_MS_S = 25
+LIMITE_DNS_S = 15
+
+
+def _com_limite(fn, limite_s, descricao):
+    """Roda fn() numa thread daemon e levanta TimeoutError, com mensagem clara, se não voltar em limite_s.
+
+    A thread que ficou presa não é morta (o Python não mata thread), mas é daemon: não impede o app de
+    fechar. O erro da própria fn é repassado como estava."""
+    resultado = {}
+
+    def alvo():
+        try:
+            resultado["valor"] = fn()
+        except BaseException as e:  # repassado abaixo, na thread de quem chamou
+            resultado["erro"] = e
+
+    t = threading.Thread(target=alvo, daemon=True)
+    t.start()
+    t.join(limite_s)
+    if t.is_alive():
+        raise TimeoutError(
+            f"Sem resposta de {descricao} em {limite_s}s. Costuma ser rede: confira a VPN e o Wi-Fi e, num "
+            "terminal, rode `ipconfig /flushdns` e `nslookup login.microsoftonline.com`. Depois abra o app de novo."
+        )
+    if "erro" in resultado:
+        raise resultado["erro"]
+    return resultado["valor"]
+
+
 def _init_connections():
     print("[monitor] carregando .env...")
     load_dotenv()
@@ -128,7 +163,8 @@ def _init_connections():
         'client_secret': client_secret,
         'scope': 'https://graph.microsoft.com/.default'
     }
-    r = requests.post(token_url, data=token_data, timeout=15)
+    r = _com_limite(lambda: requests.post(token_url, data=token_data, timeout=15),
+                    LIMITE_TOKEN_MS_S, "login.microsoftonline.com (token da Microsoft)")
     r.raise_for_status()
     access_token = r.json()['access_token']
     print("[monitor] token Microsoft OK")
@@ -137,6 +173,14 @@ def _init_connections():
     sf_user = os.getenv("SF_USERNAME")
     if not sf_account or not sf_user:
         raise ValueError("Variáveis Snowflake ausentes (SF_ACCOUNT/SF_USERNAME).")
+
+    # Checa só se o DNS do Snowflake responde (travou = erro claro). Nome que não resolve (gaierror) NÃO
+    # bloqueia: a conta pode ter host próprio (privatelink etc.) e o conector tenta e erra por conta dele.
+    host_sf = f"{sf_account}.snowflakecomputing.com"
+    try:
+        _com_limite(lambda: socket.getaddrinfo(host_sf, 443), LIMITE_DNS_S, f"o DNS do Snowflake ({host_sf})")
+    except socket.gaierror as e:
+        print(f"[monitor] aviso: DNS não resolveu {host_sf} ({e}); seguindo com o conector", flush=True)
 
     print(f"[monitor] conectando Snowflake (account={sf_account}, user={sf_user})...")
     print("[monitor] >>> vai abrir browser pra autenticar (externalbrowser) <<<")

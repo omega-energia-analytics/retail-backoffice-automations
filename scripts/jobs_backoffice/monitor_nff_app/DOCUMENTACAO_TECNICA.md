@@ -314,6 +314,7 @@ mesmo desligado.
 
 | Sintoma | Causa provável | Onde olhar / o que fazer |
 |---|---|---|
+| Para em "solicitando token Microsoft..." ou dá "Sem resposta de … em 25 s" / "… do DNS do Snowflake" | rede: DNS fora, VPN reconectando ou Wi-Fi trocando. O `timeout=` do requests não cobre o DNS; por isso `monitor._com_limite` (thread daemon, `LIMITE_TOKEN_MS_S` = 25 s e `LIMITE_DNS_S` = 15 s) transforma o travamento em erro | num terminal: `ipconfig /flushdns` e `nslookup login.microsoftonline.com`; religar VPN/Wi-Fi e abrir o app de novo (reiniciar a máquina não deve ser preciso). Erro 400/401 na hora = `TENANT_ID`/`CLIENT_ID`/`CLIENT_SECRET` do `.env` |
 | Abre o navegador pedindo login a cada vez | o conector não está guardando o token | falta `secure-local-storage` (keyring) no ambiente; reinstalar pelo `requirements.txt` |
 | "Não foi possível ler a V_MONITOR_NFF… peça a role" | permissão ou build do dbt quebrado | pedir `RETAIL_PROD_BACKOFFICE_V_MONITOR_NFF_RO`; se já tem, ver se a view existe e abre no Snowflake |
 | Carga passa de 180 s e dá timeout | warehouse com fila | o terminal mostra o tempo; tentar fora do pico; a view em si leva ~15 s |

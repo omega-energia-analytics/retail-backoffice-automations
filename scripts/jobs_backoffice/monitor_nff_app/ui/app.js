@@ -1351,7 +1351,7 @@ function ctRenderConta() {
     `A injetada (${ctMWh(l.INJETADA_KWH)} MWh) é só referência: não entra na conta.</p>` +
     `<table><thead><tr><th>Item</th><th class="ct-num">Valor</th><th>De onde vem / como se chega</th></tr></thead><tbody>` +
     lin('Reajuste do aluguel fixo (fator)', ctNum(l.FATOR_REAJUSTE, 4),
-        'Como na planilha de conferência do backoffice: 1 = sem reajuste; 1,0522 (+5,22%) em ago e set/2026. Não é a tarifa do mês') +
+        'Como na planilha de conferência do backoffice: 1 = sem reajuste; 1,0522 (+5,22%) a partir de ago/2026. Não é a tarifa do mês') +
     lin('Aluguel fixo do mês', ctBrl(l.ALUGUEL_FIXO), 'Aluguel fixo base do contrato × reajuste') +
     lin('(+) Parcela de performance', ctBrl(l.PARCELA_PERFORMANCE),
         `Aluguel fixo × (compensada ÷ meta do contrato − 100%). Compensada = ${compMwh} MWh; negativa quando fica abaixo da meta`) +

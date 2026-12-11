@@ -99,9 +99,11 @@ PARAMETROS = {
              "Não há janela própria: o piso de 30% vale em todos os meses, como na planilha de conferência. O saldo "
              "da antecipação, que o contrato manda descontar a partir do 7º mês, não é modelado."),
             ("Energia compensada da planilha.",
-             "A planilha de conferência usa uma energia compensada digitada à mão, de uma fonte que não temos, e "
-             "ela passa de 10 a 55 MWh da do PNL em vários meses (jan/26: 229,5 contra 174,1). É a principal "
-             "origem das divergências: falta saber de onde ela vem."),
+             "A planilha de conferência usa a energia compensada do relatório de geração compartilhada da CEMIG "
+             "(consumo das UCs recebedoras menos a disponibilidade por classe), que chega por arquivo e não está no "
+             "Snowflake. O nosso número vem do PNL e fica abaixo dele em dez/25 a jun/26 (10 a 30 MWh por mês) e em "
+             "out/26 (UCs que saíram da base mas a CEMIG ainda compensa: ~21 MWh). É a principal origem das "
+             "divergências que sobram."),
             ("Meta após 12 meses.",
              "O Anexo I permite ajustar a tabela de performance alvo por acordo depois de 12 meses. Usamos 368 MWh "
              "em todos os meses: se houve ajuste, o cálculo a partir de jul/26 pode estar desatualizado."),
@@ -109,8 +111,9 @@ PARAMETROS = {
              "A diferença de performance de um mês pode ser usada nos seguintes. Não é modelado."),
             ("Reajuste pela tarifa.",
              "O Anexo II reajusta o aluguel fixo pela tarifa compensável, mas a planilha de conferência, que "
-             "reproduz o pago ao centavo, usa o valor base com reajustes digitados (+5,22% em ago e set/2026, e "
-             "de volta ao base em out/2026). Seguimos a planilha; a tarifa do mês fica só como referência."),
+             "reproduz o pago, usa o valor base com o reajuste digitado (+5,22% a partir de ago/2026, que segue "
+             "valendo; o de out/26 foi pago depois, em nota complementar). Seguimos a planilha; a tarifa do mês "
+             "fica só como referência."),
         ],
         "nota": "O status diz se o valor pago bate com a fórmula com essas premissas. Diferença não é prova de "
                 "erro no pagamento: é um ponto para conferir.",
@@ -122,7 +125,7 @@ PARAMETROS = {
             ("Locador", "SUNO Energias Limpas FII", "contrato"),
             ("Início", "01/07/2025", "contrato"),
             ("Aluguel fixo base", "R$ 233.431,42 por mês (cl. 2.2 e Anexo II); reajuste digitado na planilha: "
-                                  "+5,22% em ago e set/2026", "contrato"),
+                                  "+5,22% a partir de ago/2026", "contrato"),
             ("Meta de geração", "368 MWh por mês, em todos os meses (Anexo I, PVSyst P95); a parcela de "
                                 "performance mede a compensada contra ela", "contrato"),
             ("Piso do aluguel", "30% do aluguel fixo menos o CUSD, em todos os meses (planilha de conferência); o "

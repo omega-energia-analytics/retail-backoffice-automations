@@ -705,7 +705,7 @@ performance → CUSD → O&M → fórmula → piso → devido → pago → difer
     ela a leitura segue como antes. O CUSD é o "Total Fatura" da aba Faturas - Usinas na linha do `MES_GERACAO` (a do
     mês anterior ao mostrado: ago/26 usa o CUSD de jul/26). A correção anterior do dia, que deslocava o mês para o lado
     errado, foi desfeita.
-  - **Conta:** fixo = base × reajuste digitado (1,0522 em ago e set/2026); fórmula = fixo + parcela − CUSD − O&M; piso =
+  - **Conta:** fixo = base × reajuste digitado (1,0522 a partir de ago/2026); fórmula = fixo + parcela − CUSD − O&M; piso =
     fixo × 30% − CUSD − O&M; **devido = o maior dos dois**. A tarifa compensável deixou de entrar (a planilha não a usa)
     e a antecipação deixou de ser janela própria: o piso vale em todos os meses (nos 3 primeiros a fórmula dava negativo
     e o pago foi o piso). A conta do mês mostra fórmula, piso e devido (`ALUGUEL_FORMULA` e `PAGAMENTO_MINIMO`, colunas
@@ -719,15 +719,23 @@ performance → CUSD → O&M → fórmula → piso → devido → pago → difer
     repo `retail-backoffice`, pasta de inputs manuais do SharePoint) nunca virou rotina. De jul a set/26 o PNL fecha
     com o relatório UC a UC (diferença líquida de ~0,3 MWh), então conceito e mês estão certos. Divergem dez/25 a
     jun/26 (PNL 10 a 15% abaixo; causa não achada) e out/26 (14 das 15 UCs que a CEMIG ainda compensa tiveram churn
-    em set/26 e o PNL as zera: ~21 MWh). Perguntas enviadas à Neiva em 11/12/2026; enquanto ela não responder,
-    nada muda no dbt. É a principal origem das divergências que sobram.
+    em set/26 e o PNL as zera: ~21 MWh). A Neiva respondeu em 11/12/2026: a CLASSE vem vazia no relatório de dez/25 a
+    jun/26 (a disponibilidade vira zero e vale o consumo bruto) e a energia das UCs que saíram entra no pago. Ela
+    confirmou a nota complementar de out/26 e disse que os relatórios são gerados mês a mês (a compensação muda com
+    entradas e saídas de UC; dez/25 a jun/26 eram de outra pessoa do backoffice), então o valor da planilha é a foto
+    do relatório de cada mês (explicação dela, não verificada). A chefia (Rafael) decidiu pela opção A: hoje o pago conta as UCs que saíram
+    (~R$ 14 mil em out/26), mas o contrato prevê a energia compensada e paga e eles vão migrar para esse formato, sem
+    data; o PNL não tem a energia dessas UCs depois do churn, então a divergência de out/26 fica explicada, não
+    corrigida. Fica aberto R$ 492 em jul/26 (a Neiva vai procurar a memória de cálculo). É a principal origem das divergências que sobram.
   Exige promover antes a view do dbt.
 - **Manutenção (reajuste e virada de ano).** Os meses novos entram sozinhos: a view limita por `CURRENT_DATE()` e o
   app lê tudo, sem filtro de ano. O que **não** é automático: (1) o reajuste do aluguel fixo (cláusula 2.6: segue o
-  reajuste tarifário B1/B3 da ANEEL) é digitado por mês em `stg_02b_contrato_reajuste_fixo`, no dbt, e espelhado em
-  texto em `PARAMETROS` e num tooltip do `app.js`; sem linha nova o dbt assume reajuste zero e o devido fica
-  menor que o real; (2) a meta de 368 MWh (`stg_02`) pode mudar por aditivo depois de 12 meses; (3) a fatura de
-  jun/26 está com o mês fixado à mão no `stg_03`.
+  reajuste tarifário B1/B3 da ANEEL) é digitado por vigência ("fator X a partir do mês Y") em
+  `stg_02b_contrato_reajuste_fixo`, no dbt, e espelhado em texto em `PARAMETROS` e num tooltip do `app.js`; o último
+  fator segue valendo até entrar uma linha nova (hoje 1,0522 a partir de ago/26); sem linha para um reajuste novo, o
+  devido fica menor que o real; (2) a meta de 368 MWh (`stg_02`) pode mudar por aditivo depois de 12 meses; (3) a
+  fatura de jun/26 e a nota complementar de out/26 (R$ 6.507,45, reajuste retroativo) estão com o mês fixado à mão
+  no `stg_03`.
 - **Andamento do Validar (10/12/2026):** a leitura não bloqueia mais a tela numa bolinha. `contratos_validar_iniciar`
   dispara a consulta em segundo plano (`execute_async` do conector, numa thread), `contratos_validar_status` devolve o
   andamento (a tela pergunta a cada 1 s, sem consultar o banco) e `contratos_validar_cancelar` cancela a consulta no

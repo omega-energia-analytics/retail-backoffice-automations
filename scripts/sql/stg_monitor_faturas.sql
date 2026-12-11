@@ -7,7 +7,7 @@
 --
 -- Colunas EXPLÍCITAS de propósito: coluna renomeada ou removida na view quebra aqui, com erro,
 -- em vez de virar um card vazio. Coluna nova na view não aparece no app até entrar aqui E no
--- catálogo (o teste test_catalogo_cobre_a_sql confere as duas pontas).
+-- catálogo (confira as duas pontas à mão: os testes automatizados foram removidos em 09/12/2026).
 --
 -- [08/12/2026] Pedidos da Eli: TIPO_PESSOA entra no grão (filtro PF/PJ); entram a energia faturada e as
 -- colunas de APOIO das médias por fatura e do "% da energia faturada" (o app calcula as razões, ver

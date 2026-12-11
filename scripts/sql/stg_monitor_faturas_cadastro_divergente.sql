@@ -10,8 +10,8 @@
 -- mais de um erro, separados por vírgula.
 --
 -- Colunas EXPLÍCITAS de propósito, como na SQL do monitor: coluna renomeada ou removida na view quebra aqui,
--- com erro. O teste test_sql_da_lista_traz_as_colunas_de_ordens (tests/test_ordens.py) confere esta lista
--- contra ordens.COLUNAS.
+-- com erro. Ao mexer, confira esta lista contra ordens.COLUNAS (o teste que fazia isso foi removido em
+-- 09/12/2026).
 SELECT
     MES_REFERENCIA,
     DISTRIBUIDORA,

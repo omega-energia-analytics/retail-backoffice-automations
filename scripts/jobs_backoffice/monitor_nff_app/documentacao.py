@@ -105,7 +105,7 @@ def _secoes_con_2025_59_gd():
         ]},
         {"id": "calculo", "titulo": "O cálculo do aluguel (Anexo II)", "aberta": True, "blocos": [
             {"t": "formula", "linhas": [
-                ["Aluguel fixo", f"R$ {_br(p['aluguel_fixo_base'])} × reajuste do mês (1; 1,0522 em ago e set/2026). O contrato "
+                ["Aluguel fixo", f"R$ {_br(p['aluguel_fixo_base'])} × reajuste do mês (1 até jul/2026; 1,0522 a partir de ago/2026). O contrato "
                                  "reajusta pela tarifa compensável; a validação segue a planilha do backoffice, que digita o reajuste"],
                 ["Desempenho", f"Energia real (P_real) ÷ Performance alvo (P_alvo = {_br(p['meta_mwh'], 0)} MWh)"],
                 ["Parcela de performance", "Aluguel fixo × (Desempenho − 100%)"],
